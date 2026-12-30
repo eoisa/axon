@@ -1,0 +1,551 @@
+import { useState } from 'react'
+import {
+  ArrowRight,
+  ArrowUpRight,
+  Box,
+  ChevronRight,
+  Clock3,
+  Download,
+  HardDrive,
+  LoaderCircle,
+  Plus,
+  Search,
+} from 'lucide-react'
+import {
+  api,
+  active,
+  apiRoot,
+  GB,
+  date,
+  elapsed,
+  errorText,
+  navigate,
+  type Model,
+  type Job,
+  type Recipe,
+  type Info,
+  type Hub,
+} from './data'
+import { CopyBox, Modal, ModelIcon, Status, Tabs } from './common'
+
+export function RunList({ runs, compact = false }: { runs: Job[]; compact?: boolean }) {
+  const [query, setQuery] = useState(''),
+    [filter, setFilter] = useState('All runs')
+  const filtered = runs
+    .filter((r) => !compact || r.kind === 'experiment')
+    .filter((r) =>
+      [r.model?.name, r.name, r.id, r.status].join(' ').toLowerCase().includes(query.toLowerCase()),
+    )
+    .filter(
+      (r) =>
+        filter === 'All runs' ||
+        (filter === 'Active'
+          ? active(r)
+          : filter === 'Completed'
+            ? r.status === 'completed'
+            : !active(r) && r.status !== 'completed'),
+    )
+  const list = compact ? filtered.slice(0, 3) : filtered
+  return (
+    <section className={'history' + (compact ? ' compact' : '')}>
+      {compact ? (
+        <div className="row between section-title">
+          <h2>Recent runs</h2>
+          <a href="#/runs">
+            View all <ArrowRight size={15} />
+          </a>
+        </div>
+      ) : (
+        <div className="row toolbar">
+          <SearchField value={query} set={setQuery} placeholder="Find a run or model" />
+          <select
+            className="field"
+            aria-label="Filter runs"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+          >
+            {['All runs', 'Active', 'Completed', 'Stopped'].map((f) => (
+              <option key={f}>{f}</option>
+            ))}
+          </select>
+        </div>
+      )}
+      <div className="panel table-panel">
+        {list.length ? (
+          <>
+            <div className="run-row table-head">
+              <span>Model</span>
+              <span>Objective</span>
+              <span>Status</span>
+              <span>Duration</span>
+              <span>Started</span>
+              <span />
+            </div>
+            {list.map((r) => (
+              <a key={r.id} className="run-row" href={'#/runs/' + r.id}>
+                <div className="row run-name">
+                  {r.kind === 'download' ? <Download size={18} /> : <ModelIcon arch={r.model?.arch} />}
+                  <span>{r.model?.name || r.name}</span>
+                </div>
+                <span>{r.kind === 'download' ? 'Model import' : r.name}</span>
+                <Status job={r} />
+                <span className="mono">{elapsed(r)}</span>
+                <span className="muted">{date(r.started || r.created)}</span>
+                <ChevronRight size={16} />
+              </a>
+            ))}
+          </>
+        ) : (
+          <div className="empty">
+            <Clock3 size={22} />
+            {runs.length ? 'No matching runs' : 'Your experiments will appear here.'}
+          </div>
+        )}
+      </div>
+    </section>
+  )
+}
+
+function SearchField({
+  value,
+  set,
+  placeholder,
+}: {
+  value: string
+  set: (s: string) => void
+  placeholder: string
+}) {
+  return (
+    <div className="field search">
+      <Search size={16} />
+      <input
+        type="search"
+        aria-label={placeholder}
+        placeholder={placeholder}
+        value={value}
+        onChange={(e) => set(e.target.value)}
+      />
+    </div>
+  )
+}
+
+export function Models({
+  models,
+  choose,
+  add,
+}: {
+  models: Model[]
+  choose: (m: Model) => void
+  add: () => void
+}) {
+  const [query, setQuery] = useState('')
+  const list = models.filter((m) =>
+    (m.name + ' ' + m.source + ' ' + m.arch + ' ' + m.format).toLowerCase().includes(query.toLowerCase()),
+  )
+  return (
+    <>
+      <div className="page-title">
+        <h1>Model library</h1>
+        <button className="primary" onClick={add}>
+          <Plus size={17} />
+          Add model
+        </button>
+      </div>
+      <div className="row toolbar">
+        <SearchField value={query} set={setQuery} placeholder="Search local models" />
+        <span className="muted">
+          {models.length} models · {GB(models.reduce((sum, m) => sum + m.bytes, 0))}
+        </span>
+      </div>
+      <div className="panel model-list">
+        {list.map((m) => (
+          <div key={m.id} className="model-item">
+            <ModelIcon arch={m.arch} />
+            <div className="model-text">
+              <h3>{m.name}</h3>
+              <div className="muted small">
+                {m.arch} · {m.layers} layers · {m.width.toLocaleString('en')} hidden ·{' '}
+                {m.format === 'GGUF' ? m.shards + ' shard' + (m.shards === 1 ? '' : 's') : 'safetensors'}
+              </div>
+              <details>
+                <summary>File details</summary>
+                <div className="stack">
+                  <code>{m.source}</code>
+                  <span>Estimated memory {GB(m.estimated_memory)}</span>
+                  <CopyBox text={m.id} />
+                </div>
+              </details>
+              {!m.ready && <p className="warn">{m.reason}</p>}
+            </div>
+            <span className="format mono">
+              {m.format} · {m.quant}
+            </span>
+            <span className="mono small">{GB(m.bytes)}</span>
+            <button className="secondary" disabled={!m.ready} onClick={() => choose(m)}>
+              Open in studio
+              <ArrowRight size={15} />
+            </button>
+          </div>
+        ))}
+        {!list.length && (
+          <div className="empty">
+            <Box size={23} />
+            {models.length ? 'No matching models' : 'Add a GGUF file or a Transformers checkpoint.'}
+          </div>
+        )}
+      </div>
+      <p className="muted small row footnote">
+        <HardDrive size={15} />
+        Axon reads the original weights in place. Edits are saved as separate adapters.
+      </p>
+    </>
+  )
+}
+
+type HubResult = {
+  repo: string
+  downloads: number
+  license?: string
+  format?: string
+}
+
+export function Import({
+  info,
+  close,
+  refresh,
+  choose,
+}: {
+  info: Info
+  close: () => void
+  refresh: () => void
+  choose: (m: Model) => void
+}) {
+  const [tab, setTab] = useState<'Local path' | 'Hugging Face'>('Local path')
+  const [path, setPath] = useState(''),
+    [repo, setRepo] = useState(''),
+    [options, setOptions] = useState<Hub | null>(null)
+  const [key, setKey] = useState(''),
+    [busy, setBusy] = useState(false),
+    [error, setError] = useState('')
+  const [results, setResults] = useState<HubResult[]>([])
+  const [query, setQuery] = useState('')
+  const direct = repo.includes('/')
+  const selected = options?.choices.find((v) => v.key === key)
+  async function submit(starter = false, picked?: string) {
+    if (busy) return
+    try {
+      setError('')
+      setBusy(true)
+      if (!starter && tab === 'Local path') {
+        const m = await api<Model>('/models', { path })
+        refresh()
+        if (m.ready) choose(m)
+        else navigate('/models')
+      } else if (!starter && !picked && !direct) {
+        const found = await api<HubResult[]>('/hub/search', { query: repo.trim() })
+        setQuery(repo)
+        setResults(found)
+        if (!found.length) throw Error('No matches. Try a shorter name or paste a public repository link.')
+        return
+      } else if (!starter && !options) {
+        const result = await api<Hub>('/hub', { repo: picked || repo.trim().replace(/\/$/, '') })
+        if (!result.choices.length) throw Error('No complete GGUF model or safetensors checkpoint found.')
+        setRepo(result.repo)
+        setOptions(result)
+        setKey(
+          (
+            result.choices.find((v) => v.local_model) ||
+            result.choices.find((v) => /[-.]q4_k_m[-.]/i.test(v.key)) ||
+            result.choices[0]
+          ).key,
+        )
+        return
+      } else if (!starter && selected?.local_model) {
+        refresh()
+        if (selected.local_model.ready) choose(selected.local_model)
+        else navigate('/models')
+      } else {
+        const job = await api<Job>(
+          '/downloads',
+          starter ? info.starter : { repo: options!.repo, revision: options!.revision, key },
+        )
+        refresh()
+        navigate('/runs/' + job.id)
+      }
+      close()
+    } catch (e) {
+      setError(errorText(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <Modal title="Add a model" close={close}>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault()
+          submit()
+        }}
+      >
+        <div className="modal-body stack">
+          <Tabs
+            items={['Local path', 'Hugging Face'] as const}
+            current={tab}
+            onChange={(t) => {
+              if (busy) return
+              setTab(t)
+              setError('')
+            }}
+          />
+          {tab === 'Local path' ? (
+            <>
+              <label className="form-block">
+                Model file or folder
+                <input
+                  required
+                  value={path}
+                  className="field"
+                  placeholder="~/Models/my-model.gguf"
+                  onChange={(e) => setPath(e.target.value)}
+                />
+              </label>
+              <p className="muted">
+                Paste a path on this computer. Choose the first GGUF shard or a Transformers folder containing
+                config.json and safetensors weights.
+              </p>
+            </>
+          ) : (
+            <>
+              <label className="form-block">
+                Model name or public repository
+                <input
+                  required
+                  type="search"
+                  disabled={busy}
+                  value={repo}
+                  placeholder="Search models or paste a Hugging Face URL"
+                  className="field"
+                  onChange={(e) => {
+                    const input = e.target.value.trimStart()
+                    const match = input.match(/^https:\/\/huggingface\.co\/([^/?#]+\/[^/?#]+)/)
+                    setRepo(match?.[1] || input)
+                    setOptions(null)
+                    setResults([])
+                    setError('')
+                  }}
+                />
+              </label>
+              {!!results.length && !options && (
+                <div>
+                  <small role="status">{results.length} public results by download count</small>
+                  <div className="hub-results">
+                    {results.map((r) => (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        key={r.repo}
+                        onClick={() => submit(false, r.repo)}
+                      >
+                        <span>
+                          {r.repo}
+                          <small>
+                            {[r.format, r.license, r.downloads.toLocaleString('en') + ' downloads']
+                              .filter(Boolean)
+                              .join(' · ')}
+                          </small>
+                        </span>
+                        <ChevronRight size={16} />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {options && (
+                <>
+                  <label className="form-block">
+                    Checkpoint
+                    <select
+                      disabled={busy}
+                      className="field"
+                      value={key}
+                      onChange={(e) => setKey(e.target.value)}
+                    >
+                      {options.choices.map((o) => (
+                        <option key={o.key} value={o.key}>
+                          {o.local_model ? 'Local · ' : ''}
+                          {GB(o.bytes)} · {o.key}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  {selected?.local_model && (
+                    <small role="status">Checksums match a model in your library. No download needed.</small>
+                  )}
+                  <div className="row between">
+                    {!!results.length && (
+                      <button
+                        className="link"
+                        type="button"
+                        disabled={busy}
+                        onClick={() => {
+                          setOptions(null)
+                          setRepo(query)
+                          setError('')
+                        }}
+                      >
+                        Back to results
+                      </button>
+                    )}
+                    <a
+                      className="link"
+                      href={'https://huggingface.co/' + options.repo + '/tree/' + options.revision}
+                      rel="noreferrer"
+                      target="_blank"
+                    >
+                      View revision {options.revision.slice(0, 8)} <ArrowUpRight size={14} />
+                    </a>
+                  </div>
+                  {selected && selected.bytes * 1.12 + 1.5 * 2 ** 30 > info.system.ram && (
+                    <p className="warn">
+                      Estimated memory exceeds this computer’s RAM. Choose a smaller file to edit it here.
+                    </p>
+                  )}
+                </>
+              )}
+              <small>
+                Only import models you trust. Check the publisher’s license and hardware requirements before
+                downloading.
+              </small>
+            </>
+          )}
+          {info.system.native && (
+            <button type="button" disabled={busy} onClick={() => submit(true)} className="starter">
+              <Download size={17} />
+              <span>
+                Get the starter model<small>Qwen2.5 0.5B Instruct · 491 MB · GGUF</small>
+              </span>
+              <ArrowUpRight size={16} />
+            </button>
+          )}
+          {error && (
+            <div role="alert" className="error">
+              {error}
+            </div>
+          )}
+        </div>
+        <footer>
+          <button type="button" className="secondary" onClick={close}>
+            Cancel
+          </button>
+          <button className="primary" disabled={busy}>
+            {busy && <LoaderCircle className="spin" size={16} />}
+            {tab === 'Local path'
+              ? 'Add model'
+              : selected?.local_model
+                ? 'Use local model'
+                : selected
+                  ? 'Download ' + GB(selected.bytes)
+                  : direct
+                    ? 'Find files'
+                    : 'Search'}
+          </button>
+        </footer>
+      </form>
+    </Modal>
+  )
+}
+
+function quote(s: string) {
+  return "'" + s.replaceAll("'", "'\\''") + "'"
+}
+export function AgentTools({ info, recipe, close }: { info: Info; recipe: Recipe; close: () => void }) {
+  const [tab, setTab] = useState<'CLI' | 'MCP' | 'HTTP API'>('CLI')
+  const cli = quote(info.cli)
+  const config = JSON.stringify(recipe, null, 2)
+  const map = JSON.stringify({ mcpServers: { axon: { command: info.cli, args: ['mcp'] } } }, null, 2)
+  const curl =
+    'curl -fsS ' +
+    location.origin +
+    apiRoot +
+    "/runs -H 'Content-Type: application/json' -H 'X-Axon: 1' -d " +
+    quote(JSON.stringify(recipe))
+  return (
+    <Modal title="Agent tools" close={close}>
+      <div className="modal-body stack">
+        <Tabs current={tab} onChange={setTab} items={['CLI', 'MCP', 'HTTP API'] as const} />
+        {tab === 'CLI' ? (
+          <>
+            <p>Use the current studio settings from a terminal. Every command returns JSON.</p>
+            <CopyBox
+              text={
+                recipe.model_id
+                  ? cli + " run --file - --wait <<'AXON_RECIPE'\n" + config + '\nAXON_RECIPE'
+                  : cli + ' models'
+              }
+            />
+            <small>Replace run with plan to validate without running inference.</small>
+            <CopyBox text={cli + ' runs'} />
+          </>
+        ) : tab === 'MCP' ? (
+          <>
+            <p>Paste this configuration into an MCP client that supports local stdio servers.</p>
+            <CopyBox text={map} />
+            <p className="muted">
+              An agent can list models, validate recipes, start jobs, compare responses and verify exports.
+              The server runs only when launched by your client.
+            </p>
+          </>
+        ) : (
+          <>
+            <p>
+              Use the loopback API while this studio is running. Write requests require the X-Axon header.
+            </p>
+            <CopyBox text={recipe.model_id ? curl : 'curl -fsS ' + location.origin + apiRoot + '/models'} />
+            <a className="link" href="/openapi.json" target="_blank" rel="noreferrer">
+              Open API schema
+              <ArrowUpRight size={15} />
+            </a>
+          </>
+        )}
+      </div>
+    </Modal>
+  )
+}
+
+export function About({ info, close }: { info: Info; close: () => void }) {
+  const s = info.system
+  return (
+    <Modal title="Local workspace" close={close}>
+      <div className="modal-body stack">
+        <dl>
+          {[
+            ['Processor', s.chip],
+            ['Physical memory', Math.round(s.ram / 2 ** 30) + ' GB'],
+            ['Available at launch', GB(s.available)],
+            ['GGUF engine', s.native ? 'llama.cpp b13810' : 'Not installed'],
+            ['Transformers', s.transformers ? 'Installed' : 'Not installed'],
+            ['Axon', info.version],
+          ].map(([k, v]) => (
+            <div key={k}>
+              <dt>{k}</dt>
+              <dd>{v}</dd>
+            </div>
+          ))}
+        </dl>
+        <h3>How the studio works</h3>
+        <p>
+          Axon measures how paired prompts differ inside the model. It tests removable edits, checks changes
+          on unrelated prompts, then compares responses on fresh examples.
+        </p>
+        <p className="muted">
+          Each ring in the schematic represents a layer. The dots illustrate connectivity. The signal chart in
+          a finished run uses measured activations.
+        </p>
+        <p className="muted">
+          Prompts, outputs and adapters stay in the local workspace. A Hugging Face import contacts the public
+          model repository.
+        </p>
+      </div>
+    </Modal>
+  )
+}

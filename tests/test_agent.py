@@ -1,0 +1,77 @@
+"""Use the published entry point and stdio transport, not direct function calls."""
+
+import asyncio
+import os
+import sys
+from pathlib import Path
+
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
+
+from axon import paths
+
+
+def test_mcp_contract(starter, workspace):
+    async def verify():
+        params = StdioServerParameters(
+            command=str(Path(sys.executable).parent / "axon"),
+            args=["mcp"],
+            env={**os.environ, "AXON_HOME": str(workspace), "AXON_RUNTIME": str(paths.RUNTIME)},
+        )
+        async with stdio_client(params) as (r, w), ClientSession(r, w) as client:
+            await client.initialize()
+            assert {t.name for t in (await client.list_tools()).tools} == {
+                "register_model",
+                "search_hub",
+                "hub_files",
+                "pull",
+                "models",
+                "presets",
+                "plan",
+                "start",
+                "runs",
+                "status",
+                "recipe_for",
+                "replay",
+                "compare",
+                "cancel",
+                "resume",
+                "artifacts",
+                "standalone",
+            }
+
+            async def call(tool, **fields):
+                res = await client.call_tool(tool, fields)
+                assert not res.isError, res.content
+                out = res.structuredContent
+                assert isinstance(out, dict), res.content
+                return out.get("result", out)
+
+            model = (await call("models"))[0]
+            assert model["id"] == starter.id
+            assert (await call("register_model", path=str(starter.file)))["id"] == starter.id
+            spec = {"model_id": starter.id, "trials": 2, "sample_tokens": 12}
+            assert (await call("plan", recipe=spec))["calibration_pairs"] == 12
+            assert await call("runs") == []
+            args = {"recipe": spec, "idempotency_key": "test-run"}
+            # Hold the compute lock to make cancellation independent of inference speed.
+            from axon import jobs
+
+            with jobs.lock(workspace / "compute.lock"):
+                run = (await call("start", **args))["id"]
+                assert (await call("start", **args))["id"] == run
+                await call("cancel", run_id=run)
+                stopped = await asyncio.to_thread(jobs.wait, run, 20)
+                assert stopped["status"] == "cancelled"
+
+            await call("resume", run_id=run)
+            done = await asyncio.to_thread(jobs.wait, run, 120)
+            assert done["status"] == "completed", done.get("error")
+            assert (await call("status", run_id=run))["decision"] == done["decision"]
+            assert (await call("recipe_for", run_id=run))["trials"] == 2
+            exported = await call("artifacts", run_id=run)
+            assert exported["manifest"]["sha256"]["adapter.gguf"] == done["artifact"]["sha256"]
+            assert (await call("standalone", run_id=run))["bytes"] > starter.size
+            assert len(await call("runs")) == 1
+
+    asyncio.run(verify())
