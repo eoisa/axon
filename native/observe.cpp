@@ -27,7 +27,7 @@ struct Observation {
     float *detail = nullptr;
     int focus = -1;
     int rows = 0, streams = 0, top = 0, coordinate = 0;
-    bool duplicate = false;
+    bool duplicate = false, tail_only = false;
     std::vector<Reading> layers;
     std::vector<float> x;
     std::vector<uint16_t> half;
@@ -48,7 +48,7 @@ struct Observation {
             (t->type != GGML_TYPE_F32 && t->type != GGML_TYPE_F16 && t->type != GGML_TYPE_BF16) ||
             t->nb[0] != ggml_type_size(t->type)) return;
         int n = int(t->ne[axis]);
-        for (int p = 0; p < n; ++p) {
+        for (int p = tail_only ? n-1 : 0; p < n; ++p) {
             for (int j = 0; j < streams; ++j) {
                 size_t offset = p*t->nb[axis] + j*t->nb[1];
                 if (offset + d*t->nb[0] > ggml_nbytes(t)) return;
@@ -91,7 +91,7 @@ struct Observation {
         }
         int32_t tmp[128];
         int n = int(w->ne[1]);
-        for (int p = 0; p < n; ++p) {
+        for (int p = tail_only ? n-1 : 0; p < n; ++p) {
             float *dst = cell(rows-n+p, layer) + 4*streams;
             ggml_backend_tensor_get(ids, tmp, p*ids->nb[1], top*sizeof(int32_t));
             for (int k = 0; k < top; ++k) dst[k] = float(tmp[k]);
@@ -162,6 +162,7 @@ extern "C" int ax_watch(State *s, float *out, size_t count, int rows, int stream
     sample.top = k;
     sample.coordinate = coordinate;
     sample.duplicate = false;
+    sample.tail_only = false;
     sample.layers.assign(s->depth, Reading{});
     sample.x.resize(s->width);
     sample.half.resize(s->width);
@@ -169,6 +170,12 @@ extern "C" int ax_watch(State *s, float *out, size_t count, int rows, int stream
     sample.detail = nullptr;
     sample.focus = -1;
     std::fill_n(out, count, std::numeric_limits<float>::quiet_NaN());
+    return 0;
+}
+// Chat only samples the output position. Never substitute it for another row.
+extern "C" int ax_tail(State *s) {
+    if (s != sample.state || !sample.output) return -1;
+    sample.tail_only = true;
     return 0;
 }
 // Optional, caller-owned [position, residual stream, channel] buffer.

@@ -201,7 +201,7 @@ export function projection(
   g: Geometry,
   view: Network,
   options: {
-    position?: Position
+    position?: Pick<Position, 'cells'>
     stream: number
     metric: Metric
     max: number

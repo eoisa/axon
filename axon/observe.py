@@ -105,7 +105,7 @@ class Schedules:
 class Native:
     """Observe the scheduler on the pinned llama.cpp backend."""
 
-    def __init__(self, model, device, profile, graph, config, coordinate, focus=None):
+    def __init__(self, model, device, profile, graph, config, coordinate, focus=None, *, context=None):
         from .gg_engine import INT, GGEngine, P
 
         fast = paths.RUNTIME / "observer-fast.so"
@@ -125,7 +125,7 @@ class Native:
         self.coord = coordinate
         self.focus = focus
         self.detail = None
-        self.engine = e = GGEngine(model, device, library=path)
+        self.engine = e = GGEngine(model, device, library=path, context=context)
         self.lib = lib = e.lib
         for name, result, args in (
             ("watch", INT, [P, P, c.c_size_t, INT, INT, INT, INT]),
@@ -156,21 +156,17 @@ class Native:
         return buf.raw[:n].decode("utf8", errors="replace") if 0 <= n <= len(buf) else ""
 
     def text(self, result):
-        if not result:
-            return ""
-        ids = np.asarray(result, dtype=np.int32)
-        buf = c.create_string_buffer(len(ids) * 512 + 16)
-        n = self.lib.ax_decode(self.engine.handle, ids.ctypes.data, len(ids), buf, len(buf))
-        if n < 0:
-            raise ValueError("Could not decode the generated text")
-        return buf.raw[:n].decode("utf8", errors="replace")
+        return self.engine.decode(result)
 
     def stopped(self, token):
         return token == self.engine.channel_start or bool(self.lib.ax_end(self.engine.handle, token))
 
     def forward(self, token):
-        e = self.engine
         ids = self.ids if token is None else np.array([token], dtype=np.int32)
+        return self.batch(ids, reset=token is None)
+
+    def batch(self, ids, *, reset, tail=False):
+        e = self.engine
         out = np.empty((len(ids), e.layers, 4 * self.streams + 2 * self.k), dtype=np.float32)
         if self.graph and self.lib.ax_graph_begin() != c.sizeof(Node):
             raise ValueError("Observer ABI mismatch. Rebuild the native runtime")
@@ -182,7 +178,12 @@ class Native:
             x = self.detail = np.empty((len(ids), self.streams, e.width), dtype=np.float32)
             if self.lib.ax_focus(e.handle, x.ctypes.data, x.size, self.focus):
                 raise ValueError("Unsupported full residual shape")
-        scores = e.step(ids, reset=token is None)
+        if tail and hasattr(self.lib, "ax_tail"):
+            self.lib.ax_tail.argtypes = [c.c_void_p]
+            self.lib.ax_tail.restype = c.c_int
+            if self.lib.ax_tail(e.handle):
+                raise ValueError("Invalid chat sample")
+        scores = e.step(ids, reset=reset)
         if self.lib.ax_read(e.handle):
             raise ValueError("The runtime returned ambiguous observations")
         return scores, out
@@ -258,10 +259,20 @@ class Modules:
 
     def start(self, prompt):
         self.ids = self.engine.tokens(prompt)
+        self.listen()
+        return self.ids[0].tolist()
+
+    def listen(self):
+        if self.hooks:
+            return
         for name, module in self.engine.network.named_modules():
             if self.graph or module in self.blocks or module in self.routers:
                 self.hooks.append(module.register_forward_hook(self._hook(name), with_kwargs=True))
-        return self.ids[0].tolist()
+
+    def silence(self):
+        for h in self.hooks:
+            h.remove()
+        self.hooks.clear()
 
     def _hook(self, name):
         def observe(module, args, kwargs, out):
@@ -375,7 +386,6 @@ class Modules:
         return self.schedules.snapshot(digest(self.nodes), "modules", n, n, lambda: self.nodes)
 
     def close(self):
-        for h in self.hooks:
-            h.remove()
+        self.silence()
         self.past = None
         self.engine.close()

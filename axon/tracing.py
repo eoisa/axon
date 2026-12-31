@@ -390,7 +390,7 @@ def worker():
             with jobs.lock(paths.HOME / "trace.lock", False):
                 pipe.write(line({"event": "status", "stage": "queued"}))
                 pipe.flush()
-                with jobs.lock(paths.HOME / "compute.lock"):
+                with jobs.compute():
                     size = 0
                     run = plain if sys.argv[1:] == ["--ordinary"] else measure
                     for event in run(request):

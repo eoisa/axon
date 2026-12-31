@@ -1,6 +1,7 @@
 """A loopback-only browser UI plus a versioned API for local clients."""
 
 import json
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, Header, Request
@@ -9,7 +10,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import catalog, hub, jobs, paths, tracing
+from . import catalog, chat, hub, jobs, paths, tracing
 from .recipes import BALANCED, PRESETS, Recipe, Schema, Text
 from .structure import structure, window
 
@@ -69,7 +70,17 @@ def result_file(run_id, filename):
 
 def create_app():
     paths.prepare()
+    pool = chat.Pool()
+
+    @asynccontextmanager
+    async def lifespan(app):
+        try:
+            yield
+        finally:
+            await pool.close()
+
     app = FastAPI(
+        lifespan=lifespan,
         title="Axon local API",
         docs_url=None,
         redoc_url=None,
@@ -117,7 +128,7 @@ def create_app():
     @app.get("/api/v1/info")
     def info():
         return {
-            "version": "0.4.0",
+            "version": "0.5.0",
             "system": catalog.system_info(),
             "presets": PRESETS,
             "balanced": BALANCED,
@@ -168,6 +179,28 @@ def create_app():
             tracing.stream(checked),
             media_type="application/x-ndjson",
             headers={"X-Accel-Buffering": "no"},
+        )
+
+    @app.get("/api/v1/chat")
+    async def chat_status():
+        """Return residency and lease status. No prompt or reply is returned."""
+        return pool.status()
+
+    @app.post("/api/v1/chat/unload")
+    async def unload_chat():
+        return await pool.unload()
+
+    @app.post(
+        "/api/v1/chat",
+        response_class=StreamingResponse,
+        responses={200: {"content": {"application/x-ndjson": {}}}},
+    )
+    def conversation(data: chat.Chat):
+        """Generate one greedy reply from explicit messages. Disconnect to stop generation."""
+        _, view = chat.prepare(data)
+        checked = data.model_copy(update={"revision": view["revision"]})
+        return StreamingResponse(
+            pool.stream(checked), media_type="application/x-ndjson", headers={"X-Accel-Buffering": "no"}
         )
 
     @app.post("/api/v1/models")

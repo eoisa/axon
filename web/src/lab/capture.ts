@@ -25,15 +25,29 @@ export type Settings = {
 }
 
 async function read(request: Settings, view: Network, signal: AbortSignal, notify: (e: Event) => void) {
-  const response = await fetch(apiRoot + '/trace', {
+  return readStream<Event>(
+    '/trace',
+    { ...request, model_id: view.id, revision: view.revision },
+    signal,
+    notify,
+  )
+}
+
+export async function readStream<T>(
+  path: string,
+  body: unknown,
+  signal: AbortSignal,
+  notify: (e: T) => void,
+) {
+  const response = await fetch(apiRoot + path, {
     method: 'POST',
     signal,
     headers: { 'X-Axon': '1', 'Content-Type': 'application/json' },
-    body: JSON.stringify({ ...request, model_id: view.id, revision: view.revision }),
+    body: JSON.stringify(body),
   })
   if (!response.ok) {
     const detail = (await response.json().catch(() => ({ detail: response.statusText }))).detail
-    throw Error(Array.isArray(detail) ? detail.map((v) => v.msg).join(' · ') : detail || 'Trace unavailable')
+    throw Error(Array.isArray(detail) ? detail.map((v) => v.msg).join(' · ') : detail || 'Stream unavailable')
   }
   if (!response.body) throw Error('Missing stream')
   const reader = response.body.getReader(),
@@ -45,7 +59,7 @@ async function read(request: Settings, view: Network, signal: AbortSignal, notif
       const { done, value } = await reader.read()
       if (done) break
       total += value.byteLength
-      if (total > 65 * 1024 * 1024) throw Error('The trace exceeds the recording budget')
+      if (total > 65 * 1024 * 1024) throw Error('The response exceeds the streaming budget')
       text += decoder.decode(value, { stream: true })
       let i
       while ((i = text.indexOf('\n')) !== -1) {

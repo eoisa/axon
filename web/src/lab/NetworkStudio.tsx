@@ -6,6 +6,7 @@ import {
   Eye,
   Layers3,
   Network as NetworkIcon,
+  MessagesSquare,
   Orbit,
   Settings2,
   Waypoints,
@@ -15,6 +16,8 @@ import { api, errorText, type Model, type Job } from '../data'
 import { Loading } from '../common'
 import { ActiveNetwork, shareControls } from './agent'
 import { Activity } from './Activity'
+import { useChat } from './useChat'
+import { ChatPanel, ChatRibbon } from './Chat'
 import { Architecture, Inventory, Legend } from './Architecture'
 import { GraphWalk } from './GraphWalk'
 import { Inference, Reference, Tools, Transport } from './Playback'
@@ -33,7 +36,7 @@ type Props = ExplorerProps & {
   retained?: boolean
   recording?: Recording
 }
-type Mode = 'stylized' | 'architecture' | 'live'
+type Mode = 'stylized' | 'architecture' | 'live' | 'chat'
 type Detail = 'activity' | 'execution' | 'tensors'
 function historyReplace(mode: Mode) {
   if (location.hash.startsWith('#/studio') || !location.hash)
@@ -43,6 +46,7 @@ const modes = [
   ['stylized', 'Stylized', Orbit],
   ['architecture', 'Architecture', Boxes],
   ['live', 'Live', AudioLines],
+  ['chat', 'Chat', MessagesSquare],
 ] as const
 
 export function NetworkStudio(props: Props) {
@@ -92,7 +96,7 @@ function Workspace({
       ? 'live'
       : inspectOnly
         ? 'architecture'
-        : initialMode === 'live' || initialMode === 'architecture'
+        : initialMode === 'live' || initialMode === 'architecture' || initialMode === 'chat'
           ? initialMode
           : readOnly
             ? 'architecture'
@@ -111,9 +115,11 @@ function Workspace({
   const [editor, setEditor] = useState(false)
   const [history, visit] = useState<{ graph: string; path: number[] }>({ graph: '', path: [] })
   const [find, search] = useState<string>()
+  const talking = mode === 'chat'
+  const chat = useChat(view, talking, currentRun)
   const c = useCapture(view, comparisonState, recording, currentRun)
   const delta = useMemo(() => differences(c.trace, c.reference, stream), [c.trace, c.reference, stream])
-  const metric = preferredMetric === 'delta' && !delta ? 'rms' : preferredMetric
+  const metric = talking ? 'rms' : preferredMetric === 'delta' && !delta ? 'rms' : preferredMetric
   const more = useRef<HTMLDivElement>(null)
   const exploring = mode !== 'stylized'
   const live = mode === 'live'
@@ -153,21 +159,36 @@ function Workspace({
       revision: view?.revision,
       experiment: !isStudio,
       controls: shareControls(c.settings),
+      chat: talking ? chat.options : undefined,
     }
     return () => {
       delete network.current.panel
     }
-  }, [network, recording, model, layer, mode, editor, view?.revision, isStudio, c.settings])
+  }, [
+    network,
+    recording,
+    model,
+    layer,
+    mode,
+    editor,
+    view?.revision,
+    isStudio,
+    c.settings,
+    talking,
+    chat.options,
+  ])
   // A hash change inside an already mounted Studio must keep the camera,
   // prompt and recording. Local toolbar clicks use replaceState independently.
   useEffect(() => {
     if (!isStudio) return
     function followLink() {
-      const match = /^#\/studio(?:\/(architecture|live|stylized))?\/?$/.exec(location.hash)
+      const match = /^#\/studio(?:\/(architecture|live|stylized|chat))?\/?$/.exec(location.hash)
       if (!match && location.hash) return
       const next = match?.[1] as Mode | undefined
       setMode(
-        next === 'live' && inspectOnly ? 'architecture' : (next ?? (readOnly ? 'architecture' : 'stylized')),
+        (next === 'live' || next === 'chat') && inspectOnly
+          ? 'architecture'
+          : (next ?? (readOnly ? 'architecture' : 'stylized')),
       )
       setEditor(false)
     }
@@ -219,17 +240,24 @@ function Workspace({
     showPanel('execution')
   }
   const pos = live ? c.current : undefined
-  const reading = pos?.cells[layer]
+  const measured = talking ? chat.sample : pos
+  const reading = measured?.cells[layer]
   const project =
     !exploring || !scene || !view
       ? undefined
       : actual && db
         ? executionProjection(db, actual, node, go)
         : projection(scene, view, {
-            position: pos,
+            position: measured,
             metric,
             stream,
-            max: metric === 'delta' ? delta!.peak : metric === 'rms' ? c.trace.peak : c.trace.peakFeature,
+            max: talking
+              ? chat.turn?.peak || 1
+              : metric === 'delta'
+                ? delta!.peak
+                : metric === 'rms'
+                  ? c.trace.peak
+                  : c.trace.peakFeature,
             deltas: delta?.values[c.at],
             selected: !live || detail === 'tensors' ? selected?.name : undefined,
             select: (name) => {
@@ -247,31 +275,41 @@ function Workspace({
   const toolbar = (
     <div className="lab-toolbar">
       <div className="lab-mode" role="group" aria-label="Network view">
-        {modes.map(([key, label, Icon]) => (
-          <button
-            type="button"
-            key={key}
-            disabled={key === 'live' && inspectOnly}
-            title={key === 'live' && inspectOnly ? model.reason : undefined}
-            aria-pressed={mode === key}
-            onClick={() => {
-              if (mode === key) return
-              setMode(key)
-              setEditor(false)
-              if (!recording && rest.change) historyReplace(key)
-              if (key === 'live' && detail !== 'execution') show('activity')
-            }}
-          >
-            <Icon size={15} />
-            {label}
-            {key === 'live' && c.busy && <i className="health" />}
-          </button>
-        ))}
+        {modes
+          .filter(([k]) => !recording || k !== 'chat')
+          .map(([key, label, Icon]) => (
+            <button
+              type="button"
+              key={key}
+              disabled={(key === 'live' || key === 'chat') && inspectOnly}
+              title={(key === 'live' || key === 'chat') && inspectOnly ? model.reason : undefined}
+              aria-pressed={mode === key}
+              onClick={() => {
+                if (mode === key) return
+                setMode(key)
+                setEditor(false)
+                if (!recording && rest.change) historyReplace(key)
+                if (key === 'live' && detail !== 'execution') show('activity')
+              }}
+            >
+              <Icon size={15} />
+              {label}
+              {((key === 'live' && c.busy) || (key === 'chat' && chat.busy)) && <i className="health" />}
+            </button>
+          ))}
       </div>
       {exploring && side && !readOnly ? (
         <button type="button" className="lab-switch" aria-pressed={editor} onClick={() => setEditor(!editor)}>
           {editor ? <Eye size={14} /> : <Settings2 size={14} />}
-          {editor ? (live ? 'Trace panel' : 'Inspector') : rest.change ? 'Edit settings' : 'Run results'}
+          {editor
+            ? talking
+              ? 'Conversation'
+              : live
+                ? 'Trace panel'
+                : 'Inspector'
+            : rest.change
+              ? 'Edit settings'
+              : 'Run results'}
         </button>
       ) : (
         <span className="lab-tag">{recording ? 'Offline replay' : '3D explorer'}</span>
@@ -345,6 +383,15 @@ function Workspace({
           </div>
         )}
         {live && <Transport capture={c} />}
+        {talking && (
+          <ChatRibbon
+            c={chat}
+            layer={layer}
+            streams={view.config.streams}
+            stream={stream}
+            change={setStream}
+          />
+        )}
       </div>
     ) : undefined
   return (
@@ -371,7 +418,7 @@ function Workspace({
                   ' · ' +
                   view.layers[i].tensors +
                   ' tensors' +
-                  (pos?.cells[i] ? ' · RMS ' + value(pos.cells[i]![4 * stream]) : '')
+                  (measured?.cells[i] ? ' · RMS ' + value(measured.cells[i]![4 * stream]) : '')
               : undefined,
         }}
       >
@@ -413,6 +460,8 @@ function Workspace({
             ) : (
               <Loading />
             )
+          ) : talking ? (
+            <ChatPanel c={chat} view={view} jobs={recent} />
           ) : live ? (
             <Inference capture={c} view={view} jobs={recent} retained={retained} />
           ) : (

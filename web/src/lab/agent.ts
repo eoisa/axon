@@ -1,5 +1,6 @@
 import { createContext, type RefObject } from 'react'
 import type { Model } from '../data'
+import type { ChatOptions } from './useChat'
 import type { Settings } from './capture'
 
 // Commands never need the user's prompt, generated text, measurements or weight values.
@@ -7,7 +8,8 @@ import type { Settings } from './capture'
 export type Controls = Omit<Settings, 'prompt'>
 type Panel = {
   model: Model
-  mode: 'stylized' | 'architecture' | 'live'
+  mode: 'stylized' | 'architecture' | 'live' | 'chat'
+  chat?: ChatOptions
   layer: number
   revision?: string
   experiment: boolean
@@ -117,5 +119,42 @@ export function networkCommands(snapshot: AgentView, model: Model | undefined, c
       },
     }
   }
-  return { inspect, window, trace, canTrace, editing, isLive, layer }
+  let chat
+  if (canTrace && panel?.mode === 'chat' && panel.chat) {
+    const { context, tokens, sampling, run_id, device, input_format } = panel.chat
+    const base = {
+      model_id: id,
+      messages: [{ role: 'user', content: 'Name a planet.' }],
+      context,
+      tokens,
+      run_id,
+      device,
+      input_format,
+    }
+    const flags = [
+      '--model',
+      id,
+      '--context',
+      context,
+      '--tokens',
+      tokens,
+      '--sampling',
+      sampling,
+      '--device',
+      device,
+      '--input-format',
+      input_format,
+    ]
+    if (run_id) flags.push('--run', run_id)
+    chat = {
+      cli: cli + ' chat ' + flags.join(' ') + ' --interactive',
+      http:
+        'curl -fsSN ' +
+        api +
+        "/chat -H 'Content-Type: application/json' -H 'X-Axon: 1' -d " +
+        quote(JSON.stringify({ ...base, sampling, revision })),
+      mcp: base,
+    }
+  }
+  return { inspect, window, trace, canTrace, editing, isLive, layer, chat }
 }

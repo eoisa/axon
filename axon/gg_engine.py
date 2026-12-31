@@ -25,6 +25,9 @@ def _bridge(library=None):
 
     bind("open", P, S, INT, INT, P)
     bind("close", None, P)
+    if hasattr(lib, "ax_context"):
+        bind("context", INT, P, INT)
+        bind("dialog", INT, P, P, P, INT, P, INT)
     if hasattr(lib, "ax_threads"):
         bind("threads", INT, P, INT)
     bind("prompt", INT, P, S, P, INT)
@@ -138,7 +141,7 @@ def write_adapter(model, lib, directions, scope, destination, strength, cache=No
 class GGEngine:
     artifact = "adapter.gguf"
 
-    def __init__(self, model: Model, device="auto", *, library=None):
+    def __init__(self, model: Model, device="auto", *, library=None, context=None):
         self.model = model
         self.lib = _bridge(library) if library is not None else _bridge()
         dims = np.zeros(4, dtype=np.int32)
@@ -149,6 +152,14 @@ class GGEngine:
                 "llama.cpp could not load this file. Check its shards, quantization and free memory"
             )
         self.layers, self.width, self.vocab, self.ctx = map(int, dims)
+        if context is not None:
+            if not hasattr(self.lib, "ax_context"):
+                self.close()
+                raise ValueError("Rebuild the GGUF engine to use chat")
+            self.ctx = self.lib.ax_context(self.handle, context)
+            if self.ctx <= 0:
+                self.close()
+                raise ValueError("Could not allocate this context. Choose a smaller window")
         if self.layers != model.layers or self.width != model.width:
             self.close()
             raise ValueError(f"Native layer shape {dims[:2]} disagrees with GGUF metadata")
@@ -243,6 +254,16 @@ class GGEngine:
         if n < 1:
             raise ValueError("The tokenizer could not encode this text")
         return ids[:n]
+
+    def decode(self, result):
+        if not result:
+            return ""
+        ids = np.asarray(result, dtype=np.int32)
+        buf = c.create_string_buffer(len(ids) * 512 + 16)
+        n = self.lib.ax_decode(self.handle, ids.ctypes.data, len(ids), buf, len(buf))
+        if n < 0:
+            raise ValueError("Could not decode the generated text")
+        return buf.raw[:n].decode("utf8", errors="replace")
 
     def render(self, prompt):
         if self.model.arch == "gemma4":

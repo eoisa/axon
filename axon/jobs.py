@@ -60,6 +60,25 @@ def lock(file: Path, blocking=True):
             fcntl.flock(f, fcntl.LOCK_UN)
 
 
+@contextmanager
+def compute():
+    """An idle chat yields to the next process waiting to use this workspace."""
+    from contextlib import ExitStack
+
+    with ExitStack() as owner:
+        with lock(paths.HOME / "waiting.lock"):
+            owner.enter_context(lock(paths.HOME / "compute.lock"))
+        yield
+
+
+def waiting():
+    try:
+        with lock(paths.HOME / "waiting.lock", False):
+            return False
+    except BlockingIOError:
+        return True
+
+
 def directory(run_id):
     if not ALLOWED_ID.fullmatch(run_id) or not (paths.RUNS / run_id / "state.json").is_file():
         raise FileNotFoundError("Run not found")

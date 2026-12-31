@@ -31,6 +31,7 @@ def parser():
     for action, help_text in (
         ("structure", "Index the stored tensors and decoder blocks without inference"),
         ("window", "Read a small rectangle of actual checkpoint weights"),
+        ("chat", "Generate a reply or keep a model loaded for a multi-turn conversation"),
         ("trace", "Observe a local model and optionally stream or save the recording"),
     ):
         p = sub.add_parser(action, help=help_text)
@@ -47,6 +48,28 @@ def parser():
                 p.add_argument("--" + name, type=int, default=default)
         if action == "structure":
             p.add_argument("--layer", type=int, help="Show one zero-based layer or auxiliary block")
+        if action == "chat":
+            s = p.add_mutually_exclusive_group()
+            s.add_argument("--prompt", help="Prompt text. Defaults to stdin")
+            s.add_argument(
+                "--messages",
+                type=Path,
+                help="JSON array of user and assistant messages ending with user, or - for stdin",
+            )
+            s.add_argument(
+                "--interactive",
+                action="store_true",
+                help="Read prompts one per line. /new clears history, /quit exits",
+            )
+            p.add_argument("--tokens", type=int, default=384)
+            p.add_argument("--context", type=int, choices=(2048, 4096, 8192), default=4096)
+            p.add_argument("--sampling", choices=("overview", "every", "off"), default="overview")
+            p.add_argument("--input-format", choices=("auto", "chat", "raw"), default="auto")
+            p.add_argument("--device", choices=("auto", "cpu"), default="auto")
+            p.add_argument("--run", help="Apply a verified adapter from this experiment")
+            p.add_argument(
+                "--stream", action="store_true", help="Emit NDJSON including layer measurements"
+            )
         if action == "trace":
             p.add_argument("--prompt", default="-", help="Prompt text. Defaults to stdin")
             p.add_argument("--tokens", type=int, default=48)
@@ -205,6 +228,67 @@ async def trace_command(args, model):
     return None if args.stream else summary
 
 
+async def chat_command(args, model):
+    import asyncio
+
+    from .chat import Chat, Pool
+
+    pool = Pool()
+    history = []
+    try:
+        while True:
+            if args.interactive:
+                if sys.stdin.isatty():
+                    print("You › ", file=sys.stderr, end="", flush=True)
+                text = await asyncio.to_thread(sys.stdin.readline)
+                if not text or text.strip() == "/quit":
+                    break
+                if text.strip() == "/new":
+                    history = []
+                    continue
+                if not text.strip():
+                    continue
+                history.append({"role": "user", "content": text.rstrip("\n")})
+            elif args.messages:
+                history = json.loads(
+                    sys.stdin.read() if str(args.messages) == "-" else args.messages.read_text()
+                )
+            else:
+                history = [
+                    {
+                        "role": "user",
+                        "content": args.prompt if args.prompt not in (None, "-") else sys.stdin.read(),
+                    }
+                ]
+            request = Chat(
+                model_id=model.id,
+                run_id=args.run,
+                messages=history,
+                tokens=args.tokens,
+                context=args.context,
+                sampling=args.sampling,
+                device=args.device,
+                input_format=args.input_format,
+            )
+            reply = await pool.reply(request, stream=args.stream)
+            if not args.interactive:
+                return None if args.stream else reply
+            if not args.stream:
+                print(
+                    reply["text"] if sys.stdin.isatty() else json.dumps(reply, ensure_ascii=False),
+                    flush=True,
+                )
+            if reply["text"].strip():
+                history = history[reply["ready"]["dropped"] * 2 :] + [
+                    {"role": "assistant", "content": reply["text"]}
+                ]
+                history = history[-128:]
+            else:
+                history.pop()
+    finally:
+        await pool.close()
+
+
 def dispatch(args):
     cmd = args.command
     if cmd == "studio":
@@ -241,17 +325,19 @@ def dispatch(args):
         return catalog.register(args.path).public()
     if cmd == "runs":
         return jobs.history()
-    if cmd in {"structure", "window", "trace"}:
+    if cmd in {"structure", "window", "trace", "chat"}:
         import asyncio
 
         from .structure import structure, window
 
         file = Path(args.model).expanduser()
         model = (
-            (catalog.register(file) if cmd == "trace" else catalog.inspect(file))
+            (catalog.register(file) if cmd in {"trace", "chat"} else catalog.inspect(file))
             if file.exists()
             else catalog.lookup(args.model)
         )
+        if cmd == "chat":
+            return asyncio.run(chat_command(args, model))
         if cmd == "trace":
             return asyncio.run(trace_command(args, model))
         if cmd == "window":

@@ -2,6 +2,8 @@
 
 Axon 0.4 adds two measured views to the [3D explorer](EXPLORER.md). Choose **Architecture** to read the checkpoint and **Live** to run a prompt. Switch back to **Stylized** at any time. The camera, layer selection and requested edit range are shared. Your edit controls stay available through **Edit settings**. In a completed experiment, use **Run results** to return to the report.
 
+For a longer conversation, [Chat](CHAT.md) keeps weights resident and shows sampled activity while you read the answer. Live provides detailed input positions, output verification and offline replay.
+
 ## A first trace
 
 1. From **Models**, open a local checkpoint. The Qwen2.5 0.5B starter is a small example. For a large model, check available memory first.

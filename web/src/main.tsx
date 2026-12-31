@@ -81,7 +81,8 @@ function App() {
   function choose(m: Model) {
     localStorage.setItem('axon.model', m.id)
     setRecipe((r) => ({ ...r, model_id: m.id, layers: null, mode: 'auto' }))
-    if (!['#/studio/live', '#/studio/architecture'].includes(location.hash)) navigate('/studio')
+    if (!['#/studio/live', '#/studio/architecture', '#/studio/chat'].includes(location.hash))
+      navigate('/studio')
   }
   async function start() {
     if (!model?.ready || busy) return

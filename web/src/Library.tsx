@@ -487,11 +487,13 @@ export function AgentTools({
         <h3>
           {tab === 'MCP'
             ? name + ' · arguments'
-            : name === 'structure'
-              ? 'Inspect layer ' + actions?.layer
-              : name === 'trace'
-                ? 'Stream a trace'
-                : 'Read the selected weight window'}
+            : name === 'chat'
+              ? 'Chat with this model'
+              : name === 'structure'
+                ? 'Inspect layer ' + actions?.layer
+                : name === 'trace'
+                  ? 'Stream a trace'
+                  : 'Read the selected weight window'}
         </h3>
         <CopyBox
           text={
@@ -556,6 +558,17 @@ export function AgentTools({
         )}
         {actions && (
           <>
+            {actions.chat && (
+              <>
+                {command('chat', actions.chat)}
+                <small>
+                  {tab === 'CLI'
+                    ? 'Use /new to clear the conversation and /quit to exit.'
+                    : 'Send alternating user and assistant messages ending with a user message.'}{' '}
+                  Your conversation is omitted.
+                </small>
+              </>
+            )}
             {actions.isLive && live}
             {command('structure', actions.inspect)}
             {actions.window && command('weight_window', actions.window)}

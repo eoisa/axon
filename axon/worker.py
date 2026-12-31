@@ -3,7 +3,7 @@ import sys
 import traceback
 from contextlib import ExitStack
 
-from . import jobs, paths
+from . import jobs
 
 
 def execute(job):
@@ -38,7 +38,7 @@ def wait_for_compute(job, locks):
     previous = signal.signal(signal.SIGALRM, check_request)
     try:
         signal.setitimer(signal.ITIMER_REAL, 0.25, 0.25)
-        locks.enter_context(jobs.lock(paths.HOME / "compute.lock"))
+        locks.enter_context(jobs.compute())
     finally:
         signal.setitimer(signal.ITIMER_REAL, 0)
         signal.signal(signal.SIGALRM, previous)

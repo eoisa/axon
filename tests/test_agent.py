@@ -25,6 +25,8 @@ def test_mcp_contract(starter, workspace):
                 "structure",
                 "weight_window",
                 "trace",
+                "chat",
+                "unload_chat",
                 "search_hub",
                 "hub_files",
                 "pull",
@@ -62,6 +64,14 @@ def test_mcp_contract(starter, workspace):
                 )
                 assert observation["steps"][0]["streams"][0]["rms"] > 0
                 assert observation["layer"] == 3
+                args = {
+                    "model_id": starter.id,
+                    "messages": [{"role": "user", "content": "Name a color."}],
+                    "tokens": 3,
+                }
+                assert not (await call("chat", **args))["ready"]["reused"]
+                assert (await call("chat", **args))["ready"]["reused"]
+                assert not (await call("unload_chat"))["loaded"]
             spec = {"model_id": starter.id, "preset": "refusal", "trials": 2, "sample_tokens": 12}
             assert (await call("plan", recipe=spec))["calibration_pairs"] == 12
             assert await call("runs") == []

@@ -156,6 +156,7 @@ Copy the exact configuration from **Agent tools → MCP**. A typical client conf
 | --- | --- |
 | Inspect local state | `models()`, `runs()`, `presets()` |
 | Inspect a decoder | `structure(model_id, layer, offset)`, `weight_window(model_id, tensor, row, column, plane, rows, columns)` |
+| [Chat with a resident model](CHAT.md) | `chat(model_id, messages, tokens, context, run_id, device, input_format)`, `unload_chat()` |
 | Observe a generation | `trace(model_id, prompt, tokens, layer, coordinate, run_id, device, verify, input_format)` |
 | Link existing weights | `register_model(path)` |
 | Discover and import | `search_hub(query, limit)`, `hub_files(repo)`, `pull(repo, key, revision)` |
