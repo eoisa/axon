@@ -14,7 +14,7 @@ import anyio
 import numpy as np
 from pydantic import ConfigDict, Field, field_validator
 
-from . import catalog, jobs, paths, signals
+from . import catalog, jobs, paths, runtimes, signals
 from .control import PathControl, plain_path
 from .recipes import Schema
 from .structure import digest, structure
@@ -34,7 +34,7 @@ class Trace(Schema):
     coordinate: int = Field(default=0, ge=0, le=1_000_000, strict=True)
     focus_layer: int | None = Field(default=None, ge=0, le=2047, strict=True)
     run_id: str | None = Field(default=None, pattern=r"^[a-f0-9]{12}$")
-    device: Literal["auto", "cpu"] = "auto"
+    device: runtimes.Device = "auto"
     profile: Literal["auto", "retained", "synchronous"] = "auto"
     graph: bool = True
     verify: bool = False
@@ -59,6 +59,7 @@ def validate(request):
     model = catalog.lookup(request.model_id)
     if model.trace_reason:
         raise ValueError(model.trace_reason)
+    runtimes.check(model, request.device)
     if request.coordinate >= model.width:
         raise ValueError(f"Choose a hidden coordinate between 0 and {model.width - 1}")
     if request.focus_layer is not None and request.focus_layer >= model.layers:
@@ -204,7 +205,7 @@ def _configure(engine, request):
 
 def measure(request):
     """Run only inside a dedicated process. No writes to run history or prompt logs."""
-    from .observe import Modules, Native
+    from .observe import Modules
 
     model, view = validate(request)
     cfg = view["config"]
@@ -213,7 +214,7 @@ def measure(request):
         yield {"event": "status", "stage": "verifying"}
         adapter, identity = _adapter(model, request.run_id)
     yield {"event": "status", "stage": "loading"}
-    observer = (Native if model.format == "GGUF" else Modules)(
+    observer = runtimes.observer(model, request.device)(
         model,
         request.device,
         request.profile,
@@ -381,16 +382,10 @@ def _safe_message(exc):
 
 def plain(request):
     """Use a fresh process with the unmodified inference path, including its stop logic."""
-    from .gg_engine import GGEngine
-    from .hf_engine import HFEngine
 
     model, view = validate(request)
     directory, adapter = _adapter(model, request.run_id) if request.run_id else (None, None)
-    engine = (
-        GGEngine(model, request.device)
-        if model.format == "GGUF"
-        else HFEngine(model, request.device, tracing=True)
-    )
+    engine = runtimes.inference(model, request.device)
     try:
         _configure(engine, request)
         if directory:

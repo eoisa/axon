@@ -36,14 +36,15 @@ test('preview tasks, enforce loss policy, download and reuse an evaluation', asy
       expected: 'Deliberately wrong control 55bff24a',
     },
   ]
-  await page
-    .getByLabel('Import questions')
-    .setInputFiles({
-      name: 'example.json',
-      mimeType: 'application/json',
-      buffer: Buffer.from(JSON.stringify(file)),
-    })
+  await page.getByLabel('Import questions').setInputFiles({
+    name: 'example.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(file)),
+  })
   await expect(page.locator('.eval-questions details')).toHaveCount(1)
+  await expect(page.locator('.eval-facts > div').nth(0)).toHaveText('1 Question')
+  await expect(page.locator('.eval-facts > div').nth(1)).toHaveText('1 Source')
+  await expect(page.locator('.eval-facts > div').nth(2)).toHaveText('1 Answer')
   await page.getByLabel('Minimum score (%)').fill('100')
   await page.getByLabel('Save generated replies in the report').check()
   await btn(page, 'Run evaluation').click()

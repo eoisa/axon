@@ -2,7 +2,7 @@
 
 Axon is a local studio for exploring language models, watching inference and testing reversible edits. Inspect a checkpoint in 3D, follow a prompt through the decoder and compare the same input across model versions. The studio, command line, HTTP API and MCP tools use the same local engines.
 
-[Quick start](#quick-start) · [Conversation](docs/CHAT.md) · [Network views](docs/NETWORK.md) · [Network signals](docs/SIGNALS.md) · [Comparisons](docs/COMPARISON.md) · [Evaluation](docs/EVALUATION.md) · [3D layer explorer](docs/EXPLORER.md) · [Balanced profile](docs/BALANCED.md) · [Automation](docs/AUTOMATION.md) · [Research and method](docs/RESEARCH.md) · [Test results](docs/VERIFICATION.md)
+[Quick start](#quick-start) · [Conversation](docs/CHAT.md) · [Network views](docs/NETWORK.md) · [Network signals](docs/SIGNALS.md) · [Comparisons](docs/COMPARISON.md) · [Evaluation](docs/EVALUATION.md) · [Runtimes](docs/RUNTIMES.md) · [3D layer explorer](docs/EXPLORER.md) · [Balanced profile](docs/BALANCED.md) · [Automation](docs/AUTOMATION.md) · [Research and method](docs/RESEARCH.md) · [Test results](docs/VERIFICATION.md)
 
 ![Live inference with 40 decoder blocks, next-token probabilities, measured outputs and expert selections](docs/network.png)
 
@@ -34,7 +34,9 @@ cd axon
 
 Setup installs the locked Python environment, checks the pinned llama.cpp archives and builds the native bridge and synchronous GGUF observer. On Apple Silicon, use `./setup.sh --fast` to also build the optional retained observer. It uses additional memory to reduce synchronization during inference. The built interface and fonts are included. Node is only needed to develop the interface. Setup and new downloads need an internet connection. Once installed, the editor works with local files offline.
 
-Apple Silicon is the tested platform. Linux x86-64 and ARM64 have setup targets but have not been tested here. Use `AXON_SKIP_NATIVE=1 ./setup.sh` for Transformers alone. The process and lock implementation requires POSIX. Use `.venv/bin/axon doctor` to see which engines and workspace are active.
+Axon 0.9 adds an optional MLX backend on Apple Silicon and Linux CPU and CUDA installation paths. For MLX and both GGUF observers, run `./setup.sh --mlx --fast`. Linux defaults to CPU PyTorch. Use `./setup.sh --cuda 13.5` for NVIDIA, `--gguf-only` for a smaller installation or `AXON_SKIP_NATIVE=1 ./setup.sh` for Transformers alone. The process and lock implementation requires POSIX.
+
+Open **Workspace details and help → Check devices** or run `.venv/bin/axon doctor --probe` to test individual backends. Then run **Evaluate → Compatibility** on your checkpoint. The [runtime guide](docs/RUNTIMES.md) covers device selection, setup options and validation on Apple Silicon and Linux ARM64 and x86-64. Physical NVIDIA inference still needs a hardware test.
 
 ## Watch a model run
 
@@ -89,7 +91,7 @@ In a completed run, open **Files → Test on fresh questions**. Compare one or m
 - Public imports pin the Hub revision, check file sizes and digests, and retain available license notices. Only load models you trust. Axon disables remote Transformers code and does not load pickle weights. Follow each model's license when using or distributing derivatives.
 - The API listens on loopback. Local processes on the same machine can read or queue work. Use it in a trusted local session. Do not expose it through a public proxy. The application does not upload models or experiment data.
 - Compatibility checks screen for supported architectures, metadata and approximate memory requirements. A suitable chat template, valid tensor layout and enough available memory are also required. Close other large workloads or try CPU mode if a device fails to load the model. Formatted prompts are limited to 512 tokens for short editing evaluations. Live accepts up to 256 input tokens and 192 predictions. Chat has a separate window of up to 8,192 tokens, including up to 1,024 predictions per reply. More checkpoints support inspection than editing.
-- The GGUF engine uses llama.cpp b13810. The Transformers engine selects CUDA, MPS or CPU when available. See [verified checkpoints and limitations](docs/VERIFICATION.md) before committing resources to a large run.
+- The GGUF engine uses llama.cpp b13810. The Transformers engine selects CUDA, MPS or CPU when available. The optional [MLX engine](docs/RUNTIMES.md#mlx-on-apple-silicon) supports 11 dense decoder families. New editing targets include Gemma 3 Text, OLMo 2, Granite and SmolLM3. See [verified checkpoints and limitations](docs/VERIFICATION.md) before committing resources to a large run.
 
 ## Automation and development
 

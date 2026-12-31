@@ -2,6 +2,24 @@
 
 The 0.3 and 0.4 checks ran on 30 and 31 December 2026 on an Apple M5 Max with 64 GiB unified memory and macOS 27.2.1. The test environment used Python 3.13.18, llama.cpp b13810, gguf 0.19.0, PyTorch 2.16.0 and Transformers 5.24.1. Dependencies are locked in `uv.lock` and `web/package-lock.json`. The engineering checks and the model comparison have different goals. Export, replay and reset tests check implementation behavior. They cannot establish that an edit improves a model.
 
+## Axon 0.5 through 0.9
+
+Each tagged release includes the built interface. These release checks used an isolated workspace with the local GGUF starter, a Qwen2.5 0.5B Instruct Transformers directory, and the optional retained observer. The 0.5 browser count includes retesting after fixes.
+
+| Version | Backend checks passed | Browser checks passed | Additional evidence |
+| --- | ---: | ---: | --- |
+| [0.5](https://github.com/eoisa/axon/tree/v0.5.0) | 121 | 28 | [Conversation](CHAT.md) covers the sampling benchmark. All ten local checkpoints and nine adapter configurations reused their loaded model on the second turn. |
+| [0.6](https://github.com/eoisa/axon/tree/v0.6.0) | 127 | 30 | [Signals](SIGNALS.md) covers the head, map, deletion, activation and routing checks on ten checkpoints. |
+| [0.7](https://github.com/eoisa/axon/tree/v0.7.0) | 132 | 31 | [Comparisons](COMPARISON.md) covers synchronized traces, token control and effective weight measurements. |
+| [0.8](https://github.com/eoisa/axon/tree/v0.8.0) | 139 | 33 | [Evaluation](EVALUATION.md) covers the compatibility survey and repeated 128-item comparison. |
+| [0.9](https://github.com/eoisa/axon/tree/v0.9.0) | 168 | 37 | [Runtime checks](RUNTIMES.md) cover Linux, device selection, MLX, new model families and PEFT interoperability. |
+
+### 0.9 local library
+
+The compatibility suite ran on 10 checkpoints and 20 saved adapters in an isolated workspace with two llama.cpp CPU threads on the M5 Max. All 30 completed a two-turn chat. All 120 predictions matched the independent unobserved runs on token IDs, score hashes and decoded output. Each prediction had an execution graph and a reading at every decoder block. Across the prompt and decode inputs, Axon collected 24,600 block readings, including 9,037 with observed expert routing. A further 1,552 earlier prompt cells had no returned output and were left empty. All 722 eligible full residuals were captured.
+
+A clean install in a path containing spaces produced the same bundled web files and standalone viewers. The backend tests reported one Starlette test client deprecation warning about HTTPX. See [Runtimes](RUNTIMES.md#validation-scope) for the differences between small synthetic checkpoints, real-model tests and device discovery.
+
 ## Axon 0.4
 
 The 31 December release passed 112 backend tests with both engines available and 26 browser tests. The backend suite reported one Starlette test client deprecation warning about HTTPX. The browser checks include sharing the camera and layer between modes, keeping the edit range independent, inspecting graph dependencies, token alignment, comparison boundaries, narrow screens, keyboard shortcuts, software rendering and reopening exported HTML without the server.
@@ -108,13 +126,30 @@ Additional checks included the following.
 
 ## Reproduce the checks
 
-From the checkout, install the development dependencies and starter before running the integrated tests. On Apple Silicon, use `./setup.sh --fast` for both GGUF observation modes. The final command in the first block is optional and downloads roughly 1 GB to exercise PEFT.
+Install the development dependencies and starter before running the integrated tests. The following example uses Apple Silicon. On Linux CPU, use `./setup.sh` and `uv sync --frozen --extra cpu`. For NVIDIA, see [Runtimes](RUNTIMES.md).
 
 ```sh
-./setup.sh
-uv sync --frozen --extra transformers
-.venv/bin/axon pull --wait
-.venv/bin/axon pull Qwen/Qwen2.5-0.5B-Instruct safetensors --revision 7ae557604adf67be50417f59c2c2f167def9a775 --wait
+./setup.sh --fast --mlx
+uv sync --frozen --extra transformers --extra mlx
+```
+
+From the project root, run these blocks in the same shell. The first obtains the GGUF starter and a roughly 1 GB BF16 checkpoint for the Transformers, PEFT and MLX tests. It reuses matching local files, sets both test paths and selects the two-thread GGUF budget used for the release checks.
+
+```sh
+set -e
+pull_axon_test_model() {
+    .venv/bin/axon pull "$@" --wait | .venv/bin/python -c '
+import json, sys
+from axon.catalog import lookup
+job = json.load(sys.stdin)
+if job["status"] != "completed":
+    sys.exit(job.get("error") or job["status"])
+print(lookup(job["model"]["id"]).file)'
+}
+AXON_TEST_MODEL="$(pull_axon_test_model)"
+AXON_TEST_HF_MODEL="$(pull_axon_test_model Qwen/Qwen2.5-0.5B-Instruct safetensors \
+    --revision 7ae557604adf67be50417f59c2c2f167def9a775)"
+export AXON_TEST_MODEL AXON_TEST_HF_MODEL AXON_THREADS=2
 ```
 
 ```sh
@@ -128,10 +163,10 @@ npm run build
 npm test
 ```
 
-The Python tests isolate their writes under temporary homes. The browser suite starts a separate server on 127.0.0.1 port 18791 with an isolated home. `AXON_TEST_MODEL` can point to the Qwen2.5 0.5B Q4_K_M GGUF if it lives elsewhere. `AXON_TEST_HF_MODEL` can point to the corresponding BF16 model directory. Some integration tests skip if the optional runtime or fixtures are absent. Run with `-rs` to see why.
+The Python tests isolate their writes under temporary homes. On CPU-only hosts, the full balanced search and replay can take tens of minutes. The browser suite starts a separate server on 127.0.0.1 port 18791 with an isolated home. `AXON_TEST_MODEL` can point to the Qwen2.5 0.5B Q4_K_M GGUF if it lives elsewhere. `AXON_TEST_HF_MODEL` can point to the corresponding BF16 model directory. Some integration tests skip if the optional runtime or fixtures are absent. Run with `-rs` to see why.
 
 To reproduce one of the earlier six-trial Classic runs, resolve its model ID with `axon models`, then use `axon run --model ID --preset refusal --trials 6 --max-kl 0.1 --sample-tokens 72 --wait`. Use `--preset preamble` for the BF16 and Qwen4 records. Download revisions and hardware matter. Numerical differences across systems can change the chosen trial.
 
 ## Scope of verification
 
-Linux builds, CUDA execution, architectures outside this table, custom chat templates and third-party adapter consumers other than the two named runtimes have not been independently tested. Axon screens metadata before loading. Its allowlist is broader than this test matrix. The Classic Qwen4 route reads feed-forward activations. Adaptive instead reads both learned mixtures on the tested multistream checkpoint. Other variants still need validation. Only text behavior was tested.
+The [0.9 runtime record](RUNTIMES.md#validation-scope) details Linux CPU tests, the separate Apple Silicon backend and the limits of CUDA verification. A successful CPU run or CUDA installation cannot establish physical NVIDIA inference. Custom templates, untested variants and other adapter consumers require their own checks. Axon screens metadata before loading. Its allowlist is broader than this test matrix. The Classic Qwen4 route reads feed-forward activations. Adaptive instead reads both learned mixtures on the tested multistream checkpoint. Other variants still need validation. Only text behavior was tested.

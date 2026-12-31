@@ -5,6 +5,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from . import calibration
+from .runtimes import Device
 
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1500)]
 Label = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
@@ -248,7 +249,7 @@ class Recipe(Schema):
     protection: Literal["local", "anchored", "selective"] = "anchored"
     scope: Literal["both", "ffn"] = "both"
     orthogonalize: bool = True
-    device: Literal["auto", "cpu"] = "auto"
+    device: Device = "auto"
     sample_tokens: int = Field(default=40, ge=8, le=160)
     name: Label | None = None
 

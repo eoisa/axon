@@ -2,6 +2,8 @@
 
 Open [Studio → Chat](http://127.0.0.1:8790/#/studio/chat). Choose a model, type a message and press **Send** or Command-Enter / Control-Enter. Select a layer to see its root mean square (RMS) activation. For a multi-stream decoder select the residual stream too.
 
+![Two Qwen replies in Chat with the same loaded model and the corresponding layer readings](chat.png)
+
 - **Overview** measures the final input to prediction 1 and every 16th prediction after that. The network holds the last measured sample until a new one arrives. The slider indexes those samples. The label shows the prediction number and the token it produced.
 - **Every token** records each prediction, including a final stop if present. The prompt and history are processed in batches. Only their final position is displayed. Use [Live](NETWORK.md) for all available prompt positions, scores, verification or a saved replay.
 - **Text only** skips observation. This is useful on slower hardware or if the observer cannot identify the model’s residuals.
@@ -51,6 +53,8 @@ Cells use the [Live layout](NETWORK.md#programmatic-access), with residual coord
 
 Run `AXON_THREADS=2 .venv/bin/python scripts/bench_chat.py --model "$id" --tokens 160 --rounds 2 --repeats 7`. This compares ordinary and observed greedy generation with event serialization. Each round warms each mode, checks a SHA-256 digest of every full score vector separately from timing, and then times seven repeats. The order reverses in the second round. The command exits with an error on inconsistent outputs. An idle machine gives the most useful comparison.
 
+To benchmark a saved adapter, add `--run "$RUN"` with its exact base model. The script accepts the same [device choices](RUNTIMES.md) as Studio. Use `--device mlx` for a supported Transformers directory on Apple Silicon or `--device cuda` on a Linux NVIDIA host. Each mode reports the actual engine device and the effective context. The top-level device and context describe the request.
+
 On an Apple M5 Max, 64 GB, automatic device, 4,096 context, 14 timed runs per mode, the 0.5 build returned the same 160 token IDs and all 160 score digests on each checkpoint. The following medians cover the warm engine and serialization. They exclude loading, HTTP and browser rendering.
 
 | Checkpoint and observer | Text only, predictions/s | Overview, predictions/s | Median total ms, text / overview |
@@ -60,3 +64,16 @@ On an Apple M5 Max, 64 GB, automatic device, 4,096 context, 14 timed runs per mo
 | Qwen4 35B A3B, retained | 66.89 | 67.07 | 2,512 / 2,498 |
 
 The target is under 10% median loss of warm decode throughput. These measurements met that target. The modest gains in this run fall within timing variability. A shorter initial five-repeat run on the small GGUF measured 9.6% loss. Timing depends on hardware, thermal state, observer and model. Measure the synchronous observer and long prefill separately on the machine that will run them.
+
+### MLX on Apple Silicon in 0.9
+
+The MLX observer combines the final position from each layer in one GPU reduction. In seven paired 160-prediction runs on Qwen2.5 0.5B BF16, this produced the same 1,120 token choices and 1,680 recorded block readings as reducing each layer separately. At the 63 sampled decode steps, the median ratio of step time to the median of the five preceding and five following steps fell from 1.34 to 1.08. This measures a sampled step. Overview only takes one sample every 16 predictions.
+
+The two full-turn checks below used the same M5 Max, 4,096 context and 160 prediction limit as above, with `--device mlx`. Each timed run returned the same IDs. The independent score checks matched at every prediction.
+
+| Rounds × timed repeats per mode | Text only, predictions/s | Overview, predictions/s | Median total ms, text / overview |
+| --- | ---: | ---: | ---: |
+| 2 × 7 | 102.20 | 106.81 | 1,573 / 1,497 |
+| 10 × 2 | 73.72 | 74.80 | 2,175 / 2,147 |
+
+Both full-turn comparisons met the throughput target. Individual runs in the second comparison ranged from 53 to 197 predictions/s. An earlier build with separate reductions measured a 28.9% median loss during concurrent GPU tests. The change in background load prevents attributing the full difference to the new reduction. The small apparent gains in the table are within the observed noise.

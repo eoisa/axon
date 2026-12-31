@@ -253,8 +253,10 @@ def test_balanced_export_replay(starter):
     assert plan["work"]["direct_search_prompts"] == 5 * (3 + 3 + 128)
     assert plan["work"]["direct_holdout_prompts"] == 2 * (3 + 3 + 64)
     assert plan["method"] == "balanced" and plan["work"]["capture_prompts_per_mode"] == 12
-    done = jobs.wait(jobs.start(cfg)["id"], timeout=900)
-    assert done["status"] == "completed", done.get("error")
+    # The five search passes and two holdouts run hundreds of real prompts.
+    # A two-thread Linux CPU can take over 15 minutes for the search alone.
+    done = jobs.wait(jobs.start(cfg)["id"], timeout=2700)
+    assert done["status"] == "completed", done.get("error") or done.get("message")
     root = jobs.directory(done["id"])
     files = pipeline.verified_run(root)["sha256"]
     assert {"choice-trials.safetensors", "choice-checks.json"} <= set(files)
@@ -263,8 +265,8 @@ def test_balanced_export_replay(starter):
     assert scores.shape == (4, 128, 4)
     assert len(d["fresh"]["rows"]) == 64 and d["fresh"]["digest"] == done["holdout"]["choice_digest"]
     trial = next(t for t in done["trials"] if t["protection"] == "selective")
-    checked = jobs.wait(jobs.replay(done["id"], trial["number"])["id"], timeout=900)
-    assert checked["status"] == "completed", checked.get("error")
+    checked = jobs.wait(jobs.replay(done["id"], trial["number"])["id"], timeout=1800)
+    assert checked["status"] == "completed", checked.get("error") or checked.get("message")
     assert checked["selected"]["protection"] == "selective"
     assert checked["selected"]["choice_answers"] == trial["choice_answers"]
     assert checked["selected"]["choice_sha256"] == trial["choice_sha256"]

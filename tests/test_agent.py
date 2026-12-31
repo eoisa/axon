@@ -22,6 +22,7 @@ def test_mcp_contract(starter, workspace):
             await client.initialize()
             assert {t.name for t in (await client.list_tools()).tools} == {
                 "register_model",
+                "runtime_check",
                 "structure",
                 "weight_window",
                 "weight_diff",
@@ -110,8 +111,10 @@ def test_mcp_contract(starter, workspace):
                 assert stopped["status"] == "cancelled"
 
             await call("resume", run_id=run)
-            done = await asyncio.to_thread(jobs.wait, run, 120)
-            assert done["status"] == "completed", done.get("error")
+            # Real inference on a CPU-only host can take minutes. Keep the
+            # cancellation deadline above independent of model throughput.
+            done = await asyncio.to_thread(jobs.wait, run, 900)
+            assert done["status"] == "completed", done.get("error") or done.get("message")
             assert (await call("status", run_id=run))["decision"] == done["decision"]
             assert (await call("recipe_for", run_id=run))["trials"] == 2
             exported = await call("artifacts", run_id=run)

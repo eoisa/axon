@@ -80,16 +80,59 @@ void quiet(ggml_log_level level, const char *msg, void *) {
 }
 }
 
+static std::vector<ggml_backend_dev_t> cuda_devices() {
+    std::vector<ggml_backend_dev_t> devices;
+    for (size_t i = 0; i < ggml_backend_dev_count(); ++i) {
+        auto dev = ggml_backend_dev_get(i);
+        auto reg = ggml_backend_dev_backend_reg(dev);
+        if (reg && ggml_backend_dev_type(dev) == GGML_BACKEND_DEVICE_TYPE_GPU &&
+            std::strcmp(ggml_backend_reg_name(reg), "CUDA") == 0)
+            devices.push_back(dev);
+    }
+    return devices;
+}
+
 extern "C" {
-State *ax_open(const char *path, int gpu, int ffn, int *dims) {
+// Linux release archives contain multiple CPU variants as dynamic modules.
+// Look beside the verified runtime, not beside the Python executable.
+int ax_runtime(const char *directory) {
     try {
         static std::once_flag init;
-        std::call_once(init, [] { llama_log_set(quiet, nullptr); llama_backend_init(); });
+        std::call_once(init, [directory] {
+            llama_log_set(quiet, nullptr);
+#ifdef __linux__
+            if (directory && !ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU))
+                ggml_backend_load_all_from_path(directory);
+#endif
+            llama_backend_init();
+        });
+        int flags = ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU) ? 1 : 0;
+        if (ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_GPU) ||
+            ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_IGPU))
+            flags |= 2;
+        if (!cuda_devices().empty()) flags |= 4;
+        return flags;
+    } catch (const std::exception &e) {
+        std::fprintf(stderr, "%s\n", e.what());
+        return 0;
+    }
+}
+
+State *ax_open(const char *path, int gpu, int ffn, int *dims) {
+    try {
+        if (!(ax_runtime(nullptr) & 1)) return nullptr;
         auto s = std::make_unique<State>();
         auto mp = llama_model_default_params();
         mp.load_mode = LLAMA_LOAD_MODE_MMAP;
         mp.lazy_mode = LLAMA_LAZY_MODE_AUTO;
         mp.use_extra_bufts = false;
+        std::vector<ggml_backend_dev_t> devices;
+        if (gpu == 2) {
+            devices = cuda_devices();
+            if (devices.empty()) return nullptr;
+            devices.push_back(nullptr);
+            mp.devices = devices.data();
+        }
         mp.n_gpu_layers = gpu ? 999 : 0;
         s->model = llama_model_load_from_file(path, mp);
         if (!s->model) return nullptr;

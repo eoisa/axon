@@ -64,13 +64,21 @@ def lock(file: Path, blocking=True):
 
 
 @contextmanager
-def compute():
+def compute(*, timeout=None):
     """An idle chat yields to the next process waiting to use this workspace."""
     from contextlib import ExitStack
 
     with ExitStack() as owner:
-        with lock(paths.HOME / "waiting.lock"):
-            owner.enter_context(lock(paths.HOME / "compute.lock"))
+        with lock(paths.HOME / "waiting.lock", blocking=timeout is None):
+            until = None if timeout is None else time.monotonic() + timeout
+            while True:
+                try:
+                    owner.enter_context(lock(paths.HOME / "compute.lock", blocking=until is None))
+                    break
+                except BlockingIOError:
+                    if until is None or time.monotonic() >= until:
+                        raise
+                    time.sleep(0.05)
         yield
 
 
@@ -133,6 +141,9 @@ def plan(recipe):
     model = lookup(recipe.model_id)
     if model.reason:
         raise ValueError(model.reason)
+    from . import runtimes
+
+    runtimes.check(model, recipe.device)
     low, high = recipe.bounds(model.layers)
     data = recipe.dataset
     adaptive = recipe.preset == "adaptive"

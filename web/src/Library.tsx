@@ -1,3 +1,4 @@
+import { RuntimePanel } from './Runtime'
 import { useState } from 'react'
 import { networkCommands, quote, type AgentView } from './lab/agent'
 import {
@@ -600,12 +601,16 @@ export function About({ info, close }: { info: Info; close: () => void }) {
             ['Processor', s.chip],
             ['Physical memory', Math.round(s.ram / 2 ** 30) + ' GB'],
             ['Available at launch', GB(s.available)],
-            ['GGUF engine', s.native ? 'llama.cpp b13810' : 'Not installed'],
+            [
+              'GGUF engine',
+              s.native ? (s.gguf_cpu === false ? 'Needs setup' : 'llama.cpp b13810') : 'Not installed',
+            ],
             [
               'Live GGUF',
               s.retained ? 'Retained + synchronous' : s.observer ? 'Synchronous' : 'Not installed',
             ],
             ['Transformers', s.transformers ? 'Installed' : 'Not installed'],
+            ...(s.platform === 'Darwin' ? [['MLX', s.mlx ? 'Installed' : 'Not installed']] : []),
             ['Axon', info.version],
           ].map(([k, v]) => (
             <div key={k}>
@@ -614,6 +619,7 @@ export function About({ info, close }: { info: Info; close: () => void }) {
             </div>
           ))}
         </dl>
+        <RuntimePanel />
         <h3>How the studio works</h3>
         <p>
           Axon measures how paired prompts differ inside the model. It tests removable edits, checks changes

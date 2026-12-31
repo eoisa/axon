@@ -1,3 +1,4 @@
+import { DeviceOptions } from '../Runtime'
 import { useEffect, useRef, useState } from 'react'
 import {
   ArrowRight,
@@ -101,10 +102,9 @@ export function Inference({
                 <select
                   value={settings.device}
                   disabled={busy}
-                  onChange={(e) => edit({ device: e.target.value === 'cpu' ? 'cpu' : 'auto' })}
+                  onChange={(e) => edit({ device: e.target.value as typeof settings.device })}
                 >
-                  <option value="auto">Auto</option>
-                  <option value="cpu">CPU</option>
+                  <DeviceOptions sources={[view]} device={settings.device} />
                 </select>
               </label>
               {isGG && (

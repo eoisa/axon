@@ -163,6 +163,12 @@ def _settings(model):
     heads = get("attention.head_count", "num_attention_heads") or get("attention.head_count", "n_head")
     kv = get("attention.head_count_kv", "num_key_value_heads")
     swa = get("attention.sliding_window_pattern")
+    if not gg and isinstance(meta.get("layer_types"), list):
+        types = meta["layer_types"]
+        if len(types) == model.layers and all(
+            t in ("sliding_attention", "full_attention") for t in types
+        ):
+            swa = tuple(t == "sliding_attention" for t in types)
     shared = number(get("attention.shared_kv_layers")) or 0
     start = model.layers - shared
     config = {

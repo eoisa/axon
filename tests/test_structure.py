@@ -182,3 +182,22 @@ def test_vocabulary_and_topology_do_not_depend_on_storage_precision(tmp_path):
     assert a["vocabulary"] == b["vocabulary"] != c["vocabulary"]
     assert a["topology"] != d["topology"]
     assert "blue" not in json.dumps(a)
+
+
+@pytest.mark.parametrize("marker", ["quantization_config", "quantization", "hf_quant_config.json"])
+def test_converted_weights_are_inspection_only(tmp_path, marker):
+    config = dict(model_type="llama", num_hidden_layers=3, hidden_size=4, num_attention_heads=1)
+    if marker.endswith(".json"):
+        (tmp_path / marker).write_text("{}")
+    else:
+        config[marker] = {"bits": 4}
+    (tmp_path / "config.json").write_text(json.dumps(config))
+    (tmp_path / "tokenizer.json").write_text("{}")
+    save_file(
+        {"model.layers.0.self_attn.q_proj.weight": np.eye(4, dtype=np.uint32)},
+        tmp_path / "model.safetensors",
+    )
+    m = catalog.inspect(tmp_path)
+    assert m.quant == ("Quantized" if marker.endswith(".json") else "4-bit")
+    assert not m.traceable and not m.public()["ready"] and "inspection only" in m.reason
+    assert structure(m)["layers"][0]["tensors"] == 1

@@ -146,3 +146,17 @@ def test_offline_file_preserves_untrusted_text_and_has_matching_script_hash():
     signature = base64.b64encode(hashlib.sha256(js.encode()).digest()).decode()
     assert f"script-src 'sha256-{signature}'" in page
     assert "connect-src 'none'" in page and "https://" not in js
+
+
+def test_device_plan_checks_each_model(monkeypatch):
+    from axon import runtimes
+
+    model = SimpleNamespace(format="Transformers", arch="llama")
+    ref = SimpleNamespace(format="GGUF", arch="llama")
+    monkeypatch.setattr(runtimes, "mlx_available", lambda: True)
+    monkeypatch.setattr(batch, "prepare", lambda *args: (model, ref, {}, [], {}))
+    args = SimpleNamespace(cases=None, run=[], reference=None, plan=True, device="mlx")
+    with pytest.raises(ValueError, match="MLX requires"):
+        batch.run(args)
+    args.device = "cpu"
+    assert batch.run(args)["device_request"] == "cpu"

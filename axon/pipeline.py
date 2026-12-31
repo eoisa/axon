@@ -20,6 +20,13 @@ from .recipes import Recipe
 def open_engine(model, device):
     if model.reason:
         raise ValueError(model.reason)
+    from . import runtimes
+
+    runtimes.check(model, device)
+    if device == "mlx":
+        from .mlx_engine import MLXEngine
+
+        return MLXEngine(model, editing=True)
     if model.format == "GGUF":
         from .gg_engine import GGEngine
 
@@ -138,6 +145,8 @@ def versions():
         "directions",
         "gg_engine",
         "hf_engine",
+        "mlx_engine",
+        "runtimes",
         "optimizer",
         "pipeline",
         "recipes",
@@ -147,10 +156,10 @@ def versions():
     result = {
         "python": platform.python_version(),
         "platform": platform.platform(),
-        "engine_schema": "5",
+        "engine_schema": "6",
         "engine_source_sha256": source.hexdigest(),
     }
-    for pkg in ("axon-studio", "numpy", "torch", "gguf", "transformers"):
+    for pkg in ("axon-studio", "numpy", "torch", "gguf", "transformers", "mlx", "mlx-lm"):
         try:
             result[pkg] = importlib.metadata.version(pkg)
         except importlib.metadata.PackageNotFoundError:

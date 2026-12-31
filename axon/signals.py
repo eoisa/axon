@@ -40,6 +40,7 @@ class Heads:
         self.handles = []
         self.table = {}
         self.native = hasattr(observer, "lib")
+        self.mlx = getattr(observer, "mlx", False)
         self.last = None
         if self.native:
             lib = observer.lib
@@ -48,7 +49,7 @@ class Heads:
             lib.ax_heads.argtypes = [c.c_void_p, c.c_void_p, c.c_void_p, c.c_size_t, c.c_void_p]
             lib.ax_heads.restype = c.c_int
             self.count_buffer = np.asarray(counts, dtype=np.int32)
-        else:
+        elif not self.mlx:
             for block, i in observer.blocks.items():
                 if not counts[i]:
                     continue
@@ -107,7 +108,7 @@ class Heads:
             val, width = pair
             if val.shape[0] in (1, len(self.raw)):
                 self.raw[-val.shape[0] :, self.offsets[i] : self.offsets[i + 1]] = (
-                    val.float().cpu().numpy()
+                    np.asarray(val) if self.mlx else val.float().cpu().numpy()
                 )
                 self.info[i] = [width, 3]
         self.table.clear()
@@ -136,7 +137,7 @@ def score_prefix(engine, ids):
     """Score one explicit, contiguous prefix, resetting the cache each time."""
     if not 1 <= len(ids) <= 512:
         raise ValueError("Choose between one and 512 input tokens")
-    if hasattr(engine, "lib"):
+    if hasattr(engine, "lib") or getattr(engine, "mlx", False):
         scores = engine.step(np.asarray(ids, dtype=np.int32), reset=True)
     else:
         t = engine.torch
@@ -263,9 +264,8 @@ def checked_map(buf):
 
 def attention_replay(request, evidence):
     """A fresh isolated forward may choose different kernels. Report the last-logit check."""
-    from . import tracing
+    from . import runtimes, tracing
     from .gg_engine import GGEngine
-    from .hf_engine import HFEngine
 
     model, view = tracing.validate(request)
     layer = request.attention_layer
@@ -275,6 +275,12 @@ def attention_replay(request, evidence):
     engine = None
     begin = time.perf_counter()
     source = "unfused GGUF" if gg else "eager Transformers"
+    fn = native_map if gg else module_map
+    if request.device == "mlx":
+        from .mlx_attention import mlx_map
+
+        fn = mlx_map
+        source = "unfused MLX"
     try:
         if gg:
             path = paths.RUNTIME / "observe.so"
@@ -286,7 +292,7 @@ def attention_replay(request, evidence):
             lib.ax_unfused()
             engine = GGEngine(model, request.device, library=path)
         else:
-            engine = HFEngine(model, request.device, tracing=True)
+            engine = runtimes.inference(model, request.device)
         tracing._configure(engine, request)
         if request.run_id:
             directory, fingerprint = tracing._adapter(model, request.run_id)
@@ -301,7 +307,6 @@ def attention_replay(request, evidence):
         if not 0 < n <= 512 or not count:
             raise ValueError("Attention weights are unavailable")
         queries = min(n, MAX_VALUES // (n * count))
-        fn = native_map if gg else module_map
         values, scores = fn(engine, ids, layer, count, queries)
         selected = checked_map(values)
         if digest(model.signature()) != view["revision"]:

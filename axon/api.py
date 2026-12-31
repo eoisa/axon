@@ -128,13 +128,19 @@ def create_app():
     @app.get("/api/v1/info")
     def info():
         return {
-            "version": "0.8.0",
+            "version": "0.9.0",
             "system": catalog.system_info(),
             "presets": PRESETS,
             "balanced": BALANCED,
             "cli": str(paths.ROOT / ".venv" / "bin" / "axon"),
             "starter": {"repo": hub.STARTER, "key": hub.STARTER_FILE, "revision": hub.STARTER_REV},
         }
+
+    @app.post("/api/v1/runtimes/check")
+    def runtime_check():
+        from .runtimes import probe
+
+        return probe()
 
     @app.get("/api/v1/models")
     def models():

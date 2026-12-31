@@ -1,3 +1,4 @@
+import type { Device } from '../data'
 import { useEffect, useRef, useState } from 'react'
 import { api, errorText } from '../data'
 import { readStream } from './capture'
@@ -9,9 +10,12 @@ export type ChatOptions = {
   run_id: string | null
   sampling: 'overview' | 'every' | 'off'
   input_format: 'auto' | 'chat' | 'raw'
-  device: 'auto' | 'cpu'
+  device: Device
 }
 type Status = {
+  device: Device | null
+  context: number | null
+  text_only: boolean | null
   loaded: boolean
   model_id: string | null
   run_id: string | null

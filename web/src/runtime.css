@@ -1,0 +1,71 @@
+.runtime-checks {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 14px 16px;
+  background: linear-gradient(120deg, rgba(185, 162, 255, 0.045), transparent), var(--page);
+}
+.runtime-heading,
+.runtime-heading > div,
+.runtime-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.runtime-heading {
+  justify-content: space-between;
+}
+.runtime-heading svg {
+  color: var(--lilac);
+}
+.runtime-heading h3 {
+  margin: 0;
+}
+.runtime-checks .secondary {
+  padding: 6px 11px;
+  font-size: 12px;
+  min-height: 32px;
+}
+.runtime-checks p {
+  font-size: 12px;
+  line-height: 1.55;
+  margin: 9px 0 0;
+}
+.runtime-checks ul {
+  margin: 12px 0 0;
+  list-style: none;
+  padding: 0;
+}
+.runtime-checks li {
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+  --health-color: var(--muted);
+}
+.runtime-checks li[data-result='passed'] {
+  --health-color: var(--green);
+}
+.runtime-checks li[data-result='failed'] {
+  --health-color: var(--accent);
+}
+.runtime-name {
+  font-size: 13px;
+  font-weight: 550;
+}
+.runtime-name small,
+.runtime-name svg {
+  color: var(--health-color);
+}
+.runtime-name small {
+  font-size: 11px;
+  font-family: var(--mono);
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  margin-left: auto;
+}
+.runtime-detail {
+  padding-left: 24px;
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  margin-top: 3px;
+}

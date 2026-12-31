@@ -9,7 +9,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from axon import catalog, jobs, paths
+from axon import catalog, jobs, paths, runtimes
 from axon.chat_engine import Chat, Conversation
 from axon.tracing import line
 
@@ -61,6 +61,8 @@ def measure(request, repeats, rounds=1):
                 stable &= got == ids
                 stats.append(row)
             results[mode] = dict(
+                device=engine.engine.device,
+                context=engine.context,
                 observer=engine.observer.profile if engine.observer else "off",
                 identical_ids=ids == baseline[0] and prior.get("identical_ids", True),
                 identical_scores=scores == baseline[1] and prior.get("identical_scores", True),
@@ -74,6 +76,7 @@ def measure(request, repeats, rounds=1):
     plain, watched = (v["median"] for v in results.values())
     return dict(
         model_id=request.model_id,
+        run_id=request.run_id,
         device=request.device,
         context=request.context,
         repeats=repeats,
@@ -87,7 +90,8 @@ def measure(request, repeats, rounds=1):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", required=True, help="Local model ID")
-    parser.add_argument("--device", choices=("auto", "cpu"), default="auto")
+    parser.add_argument("--run", help="Optional completed adapter run for this checkpoint")
+    parser.add_argument("--device", choices=runtimes.DEVICES, default="auto")
     parser.add_argument("--tokens", type=int, default=128)
     parser.add_argument("--context", type=int, default=4096)
     parser.add_argument("--repeats", type=int, default=5)
@@ -109,6 +113,7 @@ def main():
     model = catalog.lookup(a.model)
     req = Chat(
         model_id=model.id,
+        run_id=a.run,
         device=a.device,
         context=a.context,
         tokens=a.tokens,

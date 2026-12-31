@@ -79,6 +79,9 @@ class Pool:
             busy=self.busy,
             model_id=self.key[0] if loaded else None,
             run_id=self.key[2] if loaded else None,
+            device=self.key[3] if loaded else None,
+            context=self.key[4] if loaded else None,
+            text_only=self.key[5] if loaded else None,
             idle_seconds=IDLE_SECONDS,
             remaining=max(0, round(IDLE_SECONDS - (time.monotonic() - self.last)))
             if loaded and not self.busy

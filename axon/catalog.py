@@ -33,10 +33,23 @@ GGUF_ARCH = {
     "gemma4",
     "phi3",
 }
-HF_ARCH = {"llama", "qwen2", "qwen3", "mistral", "gemma", "gemma2", "phi3"}
+HF_ARCH = {
+    "gemma3_text",
+    "olmo2",
+    "smollm3",
+    "granite",
+    "llama",
+    "qwen2",
+    "qwen3",
+    "mistral",
+    "gemma",
+    "gemma2",
+    "phi3",
+}
 HF_FILES = {
     "config.json",
     "generation_config.json",
+    "hf_quant_config.json",
     "tokenizer.json",
     "tokenizer_config.json",
     "special_tokens_map.json",
@@ -278,12 +291,13 @@ def _inspect(file: Path):
             .replace("bfloat16", "BF16")
             .replace("float16", "FP16")
         )
+        packed = cfg.get("quantization") or cfg.get("quantization_config")
+        if packed or (file / "hf_quant_config.json").is_file():
+            bits = packed.get("bits") if isinstance(packed, dict) else None
+            quant = f"{bits}-bit" if type(bits) is int and 0 < bits <= 16 else "Quantized"
+            reason = "Quantized Transformers weights support inspection only. Use unquantized safetensors for inference"
         if not reason:
-            if (
-                cfg.get("quantization_config")
-                or cfg.get("text_config")
-                or cfg.get("is_encoder_decoder")
-            ):
+            if cfg.get("text_config") or cfg.get("is_encoder_decoder"):
                 reason = "This configuration supports weight inspection only"
             elif not importlib.util.find_spec("transformers") or not importlib.util.find_spec("torch"):
                 reason = "Install the Transformers extra with uv sync --extra transformers"
@@ -437,6 +451,8 @@ def lookup(model_id: str):
 def system_info():
     import subprocess
 
+    from . import runtimes
+
     chip = platform.machine()
     if platform.system() == "Darwin":
         chip = subprocess.check_output(["sysctl", "-n", "machdep.cpu.brand_string"], text=True).strip()
@@ -445,7 +461,12 @@ def system_info():
         "chip": chip,
         "ram": mem.total,
         "available": mem.available,
-        "native": paths.BRIDGE.exists(),
+        "native": paths.BRIDGE.is_file(),
+        "gguf_cpu": bool(runtimes.native_flags() & 1),
+        "gguf_cuda": bool(runtimes.native_flags() & 4),
+        "torch_cuda": runtimes.torch_cuda_available(),
+        "mlx": runtimes.mlx_available(),
+        "mlx_families": sorted(runtimes.MLX_FAMILIES),
         "observer": (paths.RUNTIME / "observe.so").is_file(),
         "retained": (paths.RUNTIME / "observer-fast.so").is_file(),
         "transformers": bool(

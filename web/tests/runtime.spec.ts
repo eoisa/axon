@@ -1,0 +1,126 @@
+import { test, expect, type Page } from '@playwright/test'
+import { AxeBuilder } from '@axe-core/playwright'
+
+const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
+
+test('inspect computed runtime results without loading a checkpoint', async ({ page }) => {
+  test.setTimeout(150000)
+  await page.goto('/#/studio')
+  await button(page, 'Workspace details and help').click()
+  const health = page.getByRole('region', { name: 'Runtime health' })
+  await button(page, 'Check devices').click()
+  await expect(health).toContainText('Matrix product verified', { timeout: 115000 })
+  await expect(health).toContainText('llama.cpp · CPU')
+  await expect(button(page, 'Check again')).toBeEnabled()
+  for (const width of [1440, 820, 390, 320]) {
+    await page.setViewportSize({ width, height: 920 })
+    await expect.poll(() => health.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+  }
+  const audit = await new AxeBuilder({ page })
+    .include('.runtime-checks')
+    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
+    .analyze()
+  expect(audit.violations.map((v) => [v.id, v.nodes.map((n) => [n.target, n.failureSummary])])).toEqual([])
+})
+
+test('strict CUDA selection follows the installed Linux plugin', async ({ page }) => {
+  let ready = false
+  await page.route('**/api/v1/info', async (route) => {
+    const response = await route.fetch()
+    const info = await response.json()
+    info.system = { ...info.system, platform: 'Linux', mlx: false, gguf_cuda: ready }
+    await route.fulfill({ response, json: info })
+  })
+  await page.goto('/#/studio/live')
+  await button(page, 'Trace settings').click()
+  const device = page.getByRole('combobox', { name: 'Device', exact: true })
+  await expect(device.locator('option[value="cuda"]')).toBeDisabled()
+  await expect(device.locator('option[value="mlx"]')).toHaveCount(0)
+  ready = true
+  await page.reload()
+  await button(page, 'Trace settings').click()
+  await device.selectOption('cuda')
+  await button(page, 'Agent tools').click()
+  await expect(page.getByRole('dialog')).toContainText('--device cuda')
+})
+
+test('MLX on a local safetensors model supports measured inference and chat', async ({ page, request }) => {
+  test.setTimeout(155000)
+  const { system } = await (await request.get('/api/v1/info')).json()
+  const path = process.env.AXON_TEST_HF_MODEL
+  test.skip(!path || !system.mlx, 'Apple Silicon with MLX and local Qwen integration checkpoint')
+  const response = await request.post('/api/v1/models', { headers: { 'X-Axon': '1' }, data: { path } })
+  expect(response.ok()).toBeTruthy()
+  const model = await response.json()
+  await page.addInitScript((id) => localStorage.setItem('axon.model', id), model.id)
+  await page.goto('/#/studio/live')
+  await button(page, 'Trace settings').click()
+  const device = page.getByRole('combobox', { name: 'Device', exact: true })
+  await device.selectOption('mlx')
+  await page.getByLabel('Attention map', { exact: true }).selectOption('3')
+  await page.getByLabel('Full residual', { exact: true }).selectOption('3')
+  await page.getByLabel('Head outputs', { exact: true }).check()
+  await page.getByLabel('Verify output', { exact: true }).check()
+  await button(page, 'Trace settings').click()
+  await page.locator('.lab-question textarea').fill('Write one line about the ocean.')
+  await page.getByLabel('Prediction limit', { exact: true }).fill('5')
+  await button(page, 'Run trace').click()
+  await expect(page.locator('.lab-verified.match')).toBeVisible({ timeout: 80000 })
+  await button(page, 'Execution').click()
+  await expect(page.locator('.lab-details')).toContainText('24 module calls')
+  await button(page, 'Signals').click()
+  await button(page, 'Attention map').click()
+  await expect(page.locator('.signals')).toContainText('unfused MLX')
+  await button(page, 'Head outputs').click()
+  await expect(page.locator('.signals')).toContainText('14 heads × 64')
+  await button(page, 'Chat').click()
+  await button(page, 'Chat settings').click()
+  await device.selectOption('mlx')
+  await page.getByLabel('Reply limit', { exact: true }).fill('12')
+  for (const [i, prompt] of ['Name a city.', 'Name another one.'].entries()) {
+    await page.getByRole('textbox', { name: 'Message' }).fill(prompt)
+    await button(page, 'Send').click()
+    await expect(page.locator('.chat-results').nth(i)).toContainText('out', { timeout: 35000 })
+  }
+  await expect(page.locator('.chat-pair').nth(1)).toContainText('Reused')
+  await button(page, 'Unload chat model').click()
+  await page.getByRole('link', { name: 'Evaluate', exact: true }).click()
+  await page.getByLabel('Evaluation device').selectOption('mlx')
+  await expect(page.getByLabel('Evaluation device')).toHaveValue('mlx')
+})
+test('mixed evaluations check CUDA on both engines before launching', async ({ page, request }) => {
+  const path = process.env.AXON_TEST_HF_MODEL
+  test.skip(!path, 'Requires the local Transformers integration checkpoint')
+  const response = await request.post('/api/v1/models', { headers: { 'X-Axon': '1' }, data: { path } })
+  expect(response.ok()).toBeTruthy()
+  const model = await response.json()
+  let torch = false
+  await page.route('**/api/v1/info', async (route) => {
+    const response = await route.fetch()
+    const info = await response.json()
+    info.system = { ...info.system, platform: 'Linux', mlx: false, gguf_cuda: true, torch_cuda: torch }
+    await route.fulfill({ response, json: info })
+  })
+  await page.goto('/#/evaluate')
+  const device = page.getByLabel('Evaluation device')
+  const gpu = device.locator('option[value=cuda]')
+  const first = page.getByLabel('Checkpoint 1', { exact: true })
+  const start = button(page, 'Run evaluation')
+  await first.selectOption(model.id)
+  await expect(gpu).toBeDisabled()
+  const gguf = await first.locator('option').filter({ hasText: 'GGUF' }).getAttribute('value')
+  await first.selectOption(gguf!)
+  await expect(gpu).toBeEnabled()
+  await device.selectOption('cuda')
+  await button(page, 'All checkpoints').click()
+  await expect(gpu).toBeDisabled()
+  await expect(page.getByRole('alert')).toContainText('CUDA is unavailable')
+  await expect(start).toBeDisabled()
+  await device.selectOption('cpu')
+  await expect(start).toBeEnabled()
+  torch = true
+  await page.reload()
+  await button(page, 'All checkpoints').click()
+  await device.selectOption('cuda')
+  await expect(start).toBeEnabled()
+})

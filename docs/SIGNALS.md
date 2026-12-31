@@ -4,6 +4,8 @@ Open [Studio → Live](http://127.0.0.1:8790/#/studio/live), expand **Trace sett
 
 Choose **Signals** below the network. The timeline, layer selector and 3D diagram share a cursor. Click a matrix cell, hover for its exact value or focus the matrix and use the arrow keys. Home and End select the first or last column. Choose **Log** to see lower magnitudes or **Linear** for proportional color intensity. Matrices use different units and ranges.
 
+![An MLX replay at layer 3 with causal attention weights, top keys and the result of the prediction check](attention-replay.png)
+
 ## What was measured?
 
 | Panel | Horizontal axis | Vertical axis | Reading |
@@ -20,9 +22,9 @@ For example, this trace uses a 14-head query layout. Each attention row shows a 
 
 ![Attention matrix with the query, key, exact value and strongest keys](attention.png)
 
-GGUF head outputs are taken at `kqv_out` or `attn_pregate`. For supported Transformers blocks Axon measures the input to the attention output projection. That can include a gate the GGUF boundary has not yet applied. These measurements tell you how large a vector was at a particular point in the computation. They do not measure feature importance.
+GGUF head outputs are taken at `kqv_out` or `attn_pregate`. For supported Transformers and MLX blocks Axon measures the input to the attention output projection. That can include a gate the GGUF boundary has not yet applied. These measurements tell you how large a vector was at a particular point in the computation. They do not measure feature importance.
 
-The **Attention map** is an additional forward pass over the exact observed token IDs. It uses a fresh context and the same verified adapter. The GGUF worker requests unfused attention and reads the selected block’s actual `kq_soft_max`. The Transformers worker reads a supported module’s returned attention weights under eager execution. A causal row must contain finite values with no significant future mass and sum to one within 0.01. Attention sinks, unsupported layouts and kernels that hide the weights can leave the map unavailable.
+The **Attention map** is an additional forward pass over the exact observed token IDs. It uses a fresh context and the same verified adapter. The GGUF worker requests unfused attention and reads the selected block’s actual `kq_soft_max`. The Transformers worker reads a supported module’s returned attention weights under eager execution. For MLX, the worker replays the selected block with explicit softmax, using the block’s projected queries and keys after rotary encoding, its scale and its mask. The recorded probabilities also drive the value product in that pass. Gemma 2 exposes the output of its existing softmax after logit softcapping. MLX replay limits the expanded score matrix to 16 million entries. A causal row must contain finite values with no significant future mass and sum to one within 0.01. Attention sinks, unsupported layouts and kernels that hide the weights can leave the map unavailable.
 
 The replay may choose a different kernel or batch shape. The panel separately reports agreement on the final token and full score vector. **Verify output** checks every prediction of the original observed run against ordinary decoding. It does not certify the auxiliary replay. A shared-KV decoder can expose only the final query in some blocks. The axes and row count show exactly what was retained. Axon caps matrices at 2.5 million float values, keeping the latest full queries first. Masked future entries and missing data stay blank.
 

@@ -11,7 +11,7 @@ from typing import Literal
 from pydantic import Field, model_validator
 
 from . import benchmarks as bench
-from . import catalog, jobs, paths
+from . import catalog, jobs, paths, runtimes
 from .contrasts import Source
 from .recipes import Schema
 from .structure import digest
@@ -23,7 +23,7 @@ class Evaluation(Schema):
     seed: int = Field(default=17, ge=0, le=2147483647, strict=True)
     rounds: int = Field(default=1, ge=1, le=16, strict=True)
     tokens: int = Field(default=24, ge=4, le=128, strict=True)
-    device: Literal["auto", "cpu"] = "auto"
+    device: runtimes.Device = "auto"
     max_losses: int = Field(default=0, ge=0, le=128, strict=True)
     min_pass: float = Field(default=0, ge=0, le=1)
     keep_outputs: bool = False

@@ -21,7 +21,13 @@ def parser():
     s.add_argument("--port", type=int, default=8790)
     s.add_argument("--open", action="store_true")
     sub.add_parser("mcp", help="Start the stdio agent server")
-    sub.add_parser("doctor", help="Show local compute capabilities and workspace paths")
+    from .runtimes import DEVICES, REQUIREMENTS
+
+    doctor = sub.add_parser("doctor", help="Show local compute capabilities and workspace paths")
+    doctor.add_argument(
+        "--probe", action="store_true", help="Verify a matrix product on local runtimes"
+    )
+    doctor.add_argument("--require", choices=REQUIREMENTS, help="Probe and exit 3 if this device fails")
     sub.add_parser("schema", help="Print the experiment JSON schema")
     sub.add_parser("presets", help="Print all editable prompt sets")
     sub.add_parser("models", help="List local models and readiness")
@@ -83,7 +89,7 @@ def parser():
             p.add_argument("--context", type=int, choices=(2048, 4096, 8192), default=4096)
             p.add_argument("--sampling", choices=("overview", "every", "off"), default="overview")
             p.add_argument("--input-format", choices=("auto", "chat", "raw"), default="auto")
-            p.add_argument("--device", choices=("auto", "cpu"), default="auto")
+            p.add_argument("--device", choices=DEVICES, default="auto")
             p.add_argument("--run", help="Apply a verified adapter from this experiment")
             p.add_argument(
                 "--stream", action="store_true", help="Emit NDJSON including layer measurements"
@@ -109,7 +115,7 @@ def parser():
                 help="Record every residual coordinate of this zero-based block",
             )
             p.add_argument("--run", help="Apply a verified adapter from this experiment")
-            p.add_argument("--device", choices=("auto", "cpu"), default="auto")
+            p.add_argument("--device", choices=DEVICES, default="auto")
             p.add_argument("--profile", choices=("auto", "retained", "synchronous"), default="auto")
             p.add_argument(
                 "--verify",
@@ -169,7 +175,7 @@ def parser():
     p.add_argument("--rounds", type=int, help="Number of eight-task rounds, from 1 to 16")
     p.add_argument("--seed", type=int)
     p.add_argument("--tokens", type=int)
-    p.add_argument("--device", choices=["auto", "cpu"])
+    p.add_argument("--device", choices=DEVICES)
     p.add_argument(
         "--max-losses",
         type=int,
@@ -226,7 +232,7 @@ def parser():
         p.add_argument("--trials", type=int)
         p.add_argument("--max-kl", type=float)
         p.add_argument("--scope", choices=["both", "ffn"])
-        p.add_argument("--device", choices=["cpu", "auto"])
+        p.add_argument("--device", choices=DEVICES)
         p.add_argument("--name")
         p.add_argument("--sample-tokens", type=int)
         if name == "run":
@@ -423,7 +429,10 @@ def dispatch(args):
         serve()
         return
     if cmd == "doctor":
+        from .runtimes import probe
+
         return {
+            **({"probe": probe(args.require)} if args.probe or args.require else {}),
             **catalog.system_info(),
             "home": str(paths.HOME),
             "runtime": str(paths.RUNTIME),
@@ -619,6 +628,12 @@ def main():
                 "interrupted",
             }:
                 return 1
+            if (
+                args.command == "doctor"
+                and (args.require or args.probe)
+                and not result["probe"]["satisfied"]
+            ):
+                return 3
             if getattr(args, "check", False):
                 if (
                     jobs.read(result["id"])["status"] != "completed"

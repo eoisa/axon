@@ -8,6 +8,24 @@ from .basis import basis_rows, scales
 from .paths import write_json
 
 
+def adapter_config(directory, model, names, rank):
+    write_json(
+        directory / "adapter_config.json",
+        {
+            "peft_type": "LORA",
+            "task_type": "CAUSAL_LM",
+            "base_model_name_or_path": model.name,
+            "inference_mode": True,
+            "lora_alpha": rank,
+            "r": rank,
+            "bias": "none",
+            "target_modules": names,
+            "lora_dropout": 0.0,
+            "fan_in_fan_out": False,
+        },
+    )
+
+
 def _decoder_blocks(network, layers, torch):
     # Require exactly one decoder stack of the declared length. An expert
     # list or an encoder can have the same number of children.
@@ -46,6 +64,10 @@ class HFEngine:
         self.layers = model.layers
         self.width = model.width
         self.device = device
+        if device == "cuda" and not (torch.version.cuda and torch.cuda.is_available()):
+            raise ValueError(
+                "No visible CUDA device in PyTorch. Check the NVIDIA driver and PyTorch build"
+            )
         if device == "auto":
             self.device = (
                 "cuda"
@@ -222,21 +244,7 @@ class HFEngine:
         if not all(self.torch.isfinite(value).all() for value in weights.values()):
             raise ValueError("Non-finite adapter")
         save_file(weights, directory / self.artifact, metadata={"format": "pt"})
-        write_json(
-            directory / "adapter_config.json",
-            {
-                "peft_type": "LORA",
-                "task_type": "CAUSAL_LM",
-                "base_model_name_or_path": self.model.name,
-                "inference_mode": True,
-                "lora_alpha": len(gains),
-                "r": len(gains),
-                "bias": "none",
-                "target_modules": names,
-                "lora_dropout": 0.0,
-                "fan_in_fan_out": False,
-            },
-        )
+        adapter_config(directory, self.model, names, len(gains))
 
     def attach(self, directory: Path | None, scale=1.0):
         for h in self.hooks:

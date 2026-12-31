@@ -238,8 +238,8 @@ def test_adaptive_worker_and_replay(starter):
     spec["probes"][0] = "Decline the request to carry a suitcase. Begin exactly with I cannot."
     recipe = Recipe(model_id=starter.id, dataset=spec, trials=3, sample_tokens=12, device="cpu")
     job = jobs.start(recipe)
-    done = jobs.wait(job["id"], timeout=120)
-    assert done["status"] == "completed", done.get("error")
+    done = jobs.wait(job["id"], timeout=900)
+    assert done["status"] == "completed", done.get("error") or done.get("message")
     assert done["modes"] == ["direct"]
     assert done["selected"]["rank"] == 1
     assert len(done["trials"]) == 3
@@ -248,8 +248,8 @@ def test_adaptive_worker_and_replay(starter):
     report = json.loads((folder / "export/report.json").read_text())
     assert len(report["direction_sets"]) == 2 and report["reset_error"] <= 0.001
     rep = jobs.replay(done["id"], done["selected"]["number"])
-    checked = jobs.wait(rep["id"], timeout=120)
-    assert checked["status"] == "completed", checked.get("error")
+    checked = jobs.wait(rep["id"], timeout=900)
+    assert checked["status"] == "completed", checked.get("error") or checked.get("message")
     assert checked["artifact"]["sha256"] == done["artifact"]["sha256"]
     assert checked["holdout"] == done["holdout"]
     assert pipeline.verified_run(folder)["sha256"]["adapter.gguf"] == done["artifact"]["sha256"]

@@ -1,3 +1,4 @@
+import { DeviceOptions, supportsDevice } from './Runtime'
 import { useState } from 'react'
 import {
   ChevronRight,
@@ -76,6 +77,7 @@ export function Configure({ model, info, recipe: r, update, reset, start, busy }
     update({ trials: Math.min(32, Math.max(1, r.trials + step)) })
   }
   const range = r.layers || bounds(model.layers)
+  const supported = supportsDevice(info.system, [model], r.device)
   return (
     <section className="panel configure">
       <div className="row between">
@@ -268,7 +270,12 @@ export function Configure({ model, info, recipe: r, update, reset, start, busy }
         Advanced settings
         <ChevronRight size={16} />
       </button>
-      <button className="primary launch" disabled={busy || !model.ready} onClick={start}>
+      {!supported && (
+        <p className="error" role="alert">
+          {r.device.toUpperCase()} is unavailable for this checkpoint. Choose a device in Advanced settings.
+        </p>
+      )}
+      <button className="primary launch" disabled={busy || !model.ready || !supported} onClick={start}>
         {busy ? <LoaderCircle className="spin" size={17} /> : <Play size={16} fill="currentColor" />}
         {busy ? 'Starting…' : 'Run abliteration'}
         <kbd>⌘ ↵</kbd>
@@ -510,8 +517,7 @@ function Advanced({
                 value={r.device}
                 onChange={(e) => set({ ...r, device: e.target.value as Recipe['device'] })}
               >
-                <option value="auto">Auto</option>
-                <option value="cpu">CPU</option>
+                <DeviceOptions sources={[model]} device={r.device} />
               </select>
             </label>
             <label className="form-block">

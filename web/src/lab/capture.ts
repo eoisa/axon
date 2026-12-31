@@ -1,3 +1,4 @@
+import type { Device } from '../data'
 import { useEffect, useRef, useState } from 'react'
 import { apiRoot, errorText } from '../data'
 import {
@@ -18,7 +19,7 @@ export type Settings = {
   coordinate: number
   focus_layer: number | null
   run_id: string | null
-  device: 'cpu' | 'auto'
+  device: Device
   profile: 'auto' | 'synchronous' | 'retained'
   graph: boolean
   verify: boolean

@@ -11,6 +11,8 @@ Open [Evaluate](http://127.0.0.1:8790/#/evaluate) to compare checkpoints and sav
 
 Every source gets the same question strings in the same order. Each generation starts a fresh conversation, greedy and in direct mode, with a default 24 output tokens. The model stays loaded within a source. The report records whether each entry used a template or raw text, the input ID digest, the output digest, the actual device and the completion reason. A warning identifies differing input IDs. Equal token sequences across different vocabularies do not guarantee identical formatting.
 
+![One round with two sources, eight test families and a preview of each question](questions.png)
+
 ## Questions and grading
 
 The built-in panel is versioned as `axon-skills-1`. Its deterministic tasks cover arithmetic, three-way ordering, reading Python snippets, extracting IDs from a CSV, following string transformations, producing typed JSON, multilingual arithmetic instructions and locating a value in a longer directory. No generated code is executed. New seeds change the values and names. Related questions share templates, so answers are correlated. The panel is a local regression check. It cannot certify general intelligence, harmlessness, long-context performance or refusal behavior. Use a separate [held-out comparison](VALIDATION.md) for refusal and blinded open-ended review.
@@ -38,6 +40,8 @@ Custom prompts, answer keys, source names, settings and digests are retained in 
 Choose **Compatibility → All checkpoints** or supply individual sources. Axon indexes tensor geometry, runs a short observed prompt, checks a full residual at the middle block, verifies the execution graph at each prediction, repeats unobserved inference and checks two chat turns. It compares all natural top choices, each full score vector and output text. Some GGUF graphs omit earlier prompt cells. Those missing cells are counted, while every actual prediction still requires coverage of all active blocks. Chat can use a raw transcript when no template exists.
 
 A source can pass, need review, support inspection only or report an engine error. A review or engine error makes the overall gate incomplete. A passing probe covers this hardware, runtime, source and prompt. The separate editing flag comes from the catalog. No edits are made. Each source runs in an isolated child process with a ten-minute inactivity timeout. An engine failure leaves subsequent sources runnable. Resuming a stopped job skips completed sources, repeats the interrupted source and checks that the original panel and source revisions still match.
+
+![The four compatibility checks for architecture, inference, output verification and conversation](compatibility.png)
 
 ## CLI, HTTP and MCP
 

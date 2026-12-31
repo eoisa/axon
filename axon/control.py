@@ -91,7 +91,7 @@ def plain_path(engine, ids, path):
 
     current = ids
     for i in range(len(path.targets)):
-        if native:
+        if native or getattr(engine, "mlx", False):
             scores = engine.step(np.asarray(current, dtype=np.int32), reset=i == 0)
         else:
             t = engine.torch

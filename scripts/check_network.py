@@ -13,7 +13,7 @@ from contextlib import aclosing
 
 import numpy as np
 
-from axon import catalog, jobs, paths, tracing
+from axon import catalog, jobs, paths, runtimes, tracing
 from axon.structure import structure
 
 QUESTION = "In two short sentences, what makes an aurora green or violet? ✨"
@@ -243,7 +243,7 @@ def options(argv=None):
     cli.add_argument(
         "--layer", type=int, help="Full vector layer, defaults to the middle decoder block"
     )
-    cli.add_argument("--device", choices=("auto", "cpu"), default="auto")
+    cli.add_argument("--device", choices=runtimes.DEVICES, default="auto")
     args = cli.parse_args(argv)
     if not (args.model or args.all or args.run):
         cli.error("Choose --model ID, --run ID or --all")

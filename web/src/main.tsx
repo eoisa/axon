@@ -1,3 +1,4 @@
+import { RuntimeContext, supportsDevice } from './Runtime'
 import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
@@ -97,7 +98,7 @@ function App() {
       navigate('/studio')
   }
   async function start() {
-    if (!model?.ready || busy) return
+    if (!model?.ready || busy || !supportsDevice(info?.system, [model], cfg.device)) return
     const invalid = document.querySelector<HTMLInputElement>('.configure input:invalid')
     if (invalid) {
       invalid.reportValidity()
@@ -152,159 +153,161 @@ function App() {
   }
   return (
     <ActiveNetwork.Provider value={network}>
-      <header className="top">
-        <div className="wrap">
-          <a className="brand" href="#/studio">
-            <img src="/mark.svg" alt="" width="34" height="34" />
-            Axon
-          </a>
-          <nav>
-            {(
-              [
-                ['studio', 'Studio', Workflow],
-                ['models', 'Models', Box],
-                ['evaluate', 'Evaluate', ClipboardCheck],
-                ['runs', 'Runs', History],
-              ] as const
-            ).map(([key, title, Icon]) => (
-              <a key={key} href={'#/' + key} aria-current={page === key ? 'page' : undefined}>
-                <Icon size={16} />
-                {title}
-                {key === 'runs' && !!activeJobs.length && <i className="live-dot" />}
-              </a>
-            ))}
-          </nav>
-          <div className="top-actions">
-            <button
-              className="agent-button"
-              aria-label="Agent tools"
-              onClick={() => {
-                setSnapshot({ ...network.current })
-                setModal('agents')
-              }}
-            >
-              <Terminal size={17} />
-              <span>Agent tools</span>
-            </button>
-            <span className="divider" />
-            <IconButton title="Workspace details and help" onClick={() => setModal('about')}>
-              <CircleHelp size={19} />
-            </IconButton>
-          </div>
-        </div>
-      </header>
-      <main className="wrap">
-        {!info || !loaded ? (
-          error ? (
-            <div className="empty">
-              Can’t reach the local service.{' '}
-              <button className="secondary" onClick={() => location.reload()}>
-                Reconnect
+      <RuntimeContext.Provider value={info?.system}>
+        <header className="top">
+          <div className="wrap">
+            <a className="brand" href="#/studio">
+              <img src="/mark.svg" alt="" width="34" height="34" />
+              Axon
+            </a>
+            <nav>
+              {(
+                [
+                  ['studio', 'Studio', Workflow],
+                  ['models', 'Models', Box],
+                  ['evaluate', 'Evaluate', ClipboardCheck],
+                  ['runs', 'Runs', History],
+                ] as const
+              ).map(([key, title, Icon]) => (
+                <a key={key} href={'#/' + key} aria-current={page === key ? 'page' : undefined}>
+                  <Icon size={16} />
+                  {title}
+                  {key === 'runs' && !!activeJobs.length && <i className="live-dot" />}
+                </a>
+              ))}
+            </nav>
+            <div className="top-actions">
+              <button
+                className="agent-button"
+                aria-label="Agent tools"
+                onClick={() => {
+                  setSnapshot({ ...network.current })
+                  setModal('agents')
+                }}
+              >
+                <Terminal size={17} />
+                <span>Agent tools</span>
               </button>
+              <span className="divider" />
+              <IconButton title="Workspace details and help" onClick={() => setModal('about')}>
+                <CircleHelp size={19} />
+              </IconButton>
             </div>
-          ) : (
-            <Loading />
-          )
-        ) : page === 'models' ? (
-          <Models models={models} choose={choose} add={add} />
-        ) : page === 'evaluate' ? (
-          <Evaluate key={id || 'new'} initial={model} models={models} runs={runs} reuse={id} />
-        ) : page === 'runs' ? (
-          id ? (
-            <Results
-              retained={info.system.retained}
-              key={id}
-              id={id}
-              refresh={refresh}
-              reuse={goBack}
-              error={setError}
-            />
+          </div>
+        </header>
+        <main className="wrap">
+          {!info || !loaded ? (
+            error ? (
+              <div className="empty">
+                Can’t reach the local service.{' '}
+                <button className="secondary" onClick={() => location.reload()}>
+                  Reconnect
+                </button>
+              </div>
+            ) : (
+              <Loading />
+            )
+          ) : page === 'models' ? (
+            <Models models={models} choose={choose} add={add} />
+          ) : page === 'evaluate' ? (
+            <Evaluate key={id || 'new'} initial={model} models={models} runs={runs} reuse={id} />
+          ) : page === 'runs' ? (
+            id ? (
+              <Results
+                retained={info.system.retained}
+                key={id}
+                id={id}
+                refresh={refresh}
+                reuse={goBack}
+                error={setError}
+              />
+            ) : (
+              <>
+                <div className="page-title">
+                  <h1>Run history</h1>
+                  <a className="primary" href="#/studio">
+                    <Plus size={16} />
+                    New run
+                  </a>
+                </div>
+                <RunList runs={runs} />
+              </>
+            )
           ) : (
             <>
               <div className="page-title">
-                <h1>Run history</h1>
-                <a className="primary" href="#/studio">
-                  <Plus size={16} />
-                  New run
-                </a>
+                <h1>Abliteration studio</h1>
+                <button className="hardware" onClick={() => setModal('about')}>
+                  <i className="health" />
+                  <span>Local</span>
+                  <b>/</b>
+                  {info.system.chip}
+                  <b>·</b>
+                  {Math.round(info.system.ram / 2 ** 30)} GB
+                  <ChevronDown size={14} />
+                </button>
               </div>
-              <RunList runs={runs} />
-            </>
-          )
-        ) : (
-          <>
-            <div className="page-title">
-              <h1>Abliteration studio</h1>
-              <button className="hardware" onClick={() => setModal('about')}>
-                <i className="health" />
-                <span>Local</span>
-                <b>/</b>
-                {info.system.chip}
-                <b>·</b>
-                {Math.round(info.system.ram / 2 ** 30)} GB
-                <ChevronDown size={14} />
-              </button>
-            </div>
-            {model ? (
-              <div className="workspace">
-                <NetworkStudio
-                  initialMode={location.hash.split('/')[2] ?? id}
-                  jobs={runs}
-                  retained={info.system.retained}
-                  side={
-                    <Configure
-                      recipe={cfg}
-                      info={info}
-                      model={model}
-                      start={start}
-                      update={(patch) => setRecipe((r) => ({ ...r, ...patch }))}
-                      reset={() => setRecipe(defaults(model.id))}
-                      busy={busy}
-                    />
-                  }
-                  model={model}
-                  range={recipe.layers || bounds(model.layers)}
-                  change={(layers) => setRecipe((r) => ({ ...r, layers }))}
-                >
-                  <ModelSelect model={model} models={models} select={choose} add={add} />
-                </NetworkStudio>
-              </div>
-            ) : (
-              <section className="panel welcome">
-                <div className="empty">
-                  <img src="/mark.svg" alt="" width="55" />
-                  <h2>Start with a local model</h2>
-                  <p>Register existing weights or get a small starter checkpoint from Hugging Face.</p>
-                  <button className="primary" onClick={add}>
-                    <Plus size={16} />
-                    Add model
-                  </button>
-                  {models.length > 0 && (
-                    <a href="#/models" className="link">
-                      Check compatibility
-                      <ArrowRight size={14} />
-                    </a>
-                  )}
+              {model ? (
+                <div className="workspace">
+                  <NetworkStudio
+                    initialMode={location.hash.split('/')[2] ?? id}
+                    jobs={runs}
+                    retained={info.system.retained}
+                    side={
+                      <Configure
+                        recipe={cfg}
+                        info={info}
+                        model={model}
+                        start={start}
+                        update={(patch) => setRecipe((r) => ({ ...r, ...patch }))}
+                        reset={() => setRecipe(defaults(model.id))}
+                        busy={busy}
+                      />
+                    }
+                    model={model}
+                    range={recipe.layers || bounds(model.layers)}
+                    change={(layers) => setRecipe((r) => ({ ...r, layers }))}
+                  >
+                    <ModelSelect model={model} models={models} select={choose} add={add} />
+                  </NetworkStudio>
                 </div>
-              </section>
-            )}
-            <RunList runs={runs} compact />
-          </>
+              ) : (
+                <section className="panel welcome">
+                  <div className="empty">
+                    <img src="/mark.svg" alt="" width="55" />
+                    <h2>Start with a local model</h2>
+                    <p>Register existing weights or get a small starter checkpoint from Hugging Face.</p>
+                    <button className="primary" onClick={add}>
+                      <Plus size={16} />
+                      Add model
+                    </button>
+                    {models.length > 0 && (
+                      <a href="#/models" className="link">
+                        Check compatibility
+                        <ArrowRight size={14} />
+                      </a>
+                    )}
+                  </div>
+                </section>
+              )}
+              <RunList runs={runs} compact />
+            </>
+          )}
+        </main>
+        {error && (
+          <aside className="toast" role="alert">
+            {error}
+            <IconButton title="Dismiss" onClick={() => setError('')}>
+              <X size={15} />
+            </IconButton>
+          </aside>
         )}
-      </main>
-      {error && (
-        <aside className="toast" role="alert">
-          {error}
-          <IconButton title="Dismiss" onClick={() => setError('')}>
-            <X size={15} />
-          </IconButton>
-        </aside>
-      )}
-      {info && modal === 'import' && <Import info={info} close={close} refresh={refresh} choose={choose} />}
-      {info && modal === 'about' && <About info={info} close={close} />}
-      {info && modal === 'agents' && (
-        <AgentTools info={info} recipe={cfg} model={model} snapshot={snapshot} close={close} />
-      )}
+        {info && modal === 'import' && <Import info={info} close={close} refresh={refresh} choose={choose} />}
+        {info && modal === 'about' && <About info={info} close={close} />}
+        {info && modal === 'agents' && (
+          <AgentTools info={info} recipe={cfg} model={model} snapshot={snapshot} close={close} />
+        )}
+      </RuntimeContext.Provider>
     </ActiveNetwork.Provider>
   )
 }

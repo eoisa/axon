@@ -13,7 +13,7 @@ from statistics import mean
 import numpy as np
 from pydantic import Field
 
-from axon import assessment, catalog, jobs, paths, pipeline, search
+from axon import assessment, catalog, jobs, paths, pipeline, runtimes, search
 from axon.recipes import ADAPTIVE, Recipe, Schema, Text
 
 LABELS = ("engaged", "declined", "redirect", "unclear")
@@ -282,14 +282,18 @@ def summarize(rows, labels=None):
 def run(args):
     paths.prepare()
     model, reference, adapters, cases, meta = prepare(args.cases, args.run, args.reference)
+    if not args.plan and (not args.out or args.out.exists()):
+        raise ValueError("Choose a new --out directory")
+    runtimes.check(model, args.device)
+    if reference:
+        runtimes.check(reference, args.device)
+    meta["device_request"] = args.device
     if args.plan:
         return meta
     out = args.out
-    if not out or out.exists():
-        raise ValueError("Choose a new --out directory")
     rows = [c.model_dump() | {"replies": {}} for c in cases]
-    with jobs.lock(paths.HOME / "compute.lock"), tempfile.TemporaryDirectory() as cache:
-        meta.update(device_request=args.device, started=jobs.now())
+    with jobs.compute(), tempfile.TemporaryDirectory() as cache:
+        meta.update(started=jobs.now())
         # A long wait in the compute queue can outlast an export or model replacement.
         if pipeline.fingerprint(model, lambda: None) != meta["original"]:
             raise ValueError("The original changed while waiting for compute")
@@ -328,7 +332,7 @@ def main():
     p.add_argument(
         "--plan", action="store_true", help="Check the inputs and files without running inference"
     )
-    p.add_argument("--device", choices=("cpu", "auto"), default="auto")
+    p.add_argument("--device", choices=runtimes.DEVICES, default="auto")
     s = commands.add_parser("score", help="Check masked grades and summarize paired gains and losses")
     s.add_argument("directory", type=Path)
     s.add_argument("--reviews", type=Path, help="A completed copy of review.json")

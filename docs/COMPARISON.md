@@ -7,6 +7,8 @@ Use **Studio → Live** to see how an edit or a second local checkpoint affects 
 3. Choose **Follow reference** for a controlled test, or **Run trace** for a fresh continuation. The first reuses A’s prompt, input format and token path. The second uses the current editor contents. A controlled output displays the reference continuation. Use **Predictions** to see B’s own top choices and probabilities.
 4. Scrub or play the shared timeline. Orbit, zoom or select a block on either network. The cameras move together. Both networks use the same residual RMS scale. On narrow screens they stack. Switch back to **Activity**, **Signals**, **Execution** or **Tensors** to inspect B alone. Unpin when finished.
 
+![Two compatible 40-block Qwen networks aligned at the same prediction and sharing a camera](paired.png)
+
 ## What the comparison measures
 
 - **Predictions** includes the prediction at the first divergence. After that, a free-running model has seen different inputs, so numerical comparisons stop. The input at position 0 is the first formatted prompt token. Only the last prompt position predicts the first output token.

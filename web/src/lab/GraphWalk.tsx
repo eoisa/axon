@@ -22,7 +22,8 @@ function name(db: Index, id: number) {
 export function GraphWalk({ db, view, at, layer, id, choose, back, weights, initial }: Props) {
   const { graph: g } = db,
     nodes = g.nodes,
-    module = g.kind === 'modules'
+    module = g.kind === 'modules',
+    mlx = module && nodes[0]?.[7] === 'MLX • Metal'
   const node = nodes[id]
   const [query, filter] = useState(initial || '')
   const [scope, setScope] = useState('all')
@@ -220,7 +221,7 @@ export function GraphWalk({ db, view, at, layer, id, choose, back, weights, init
             <dt>Strides (B)</dt>
             <dd>{node[8].join(' · ') || '—'}</dd>
             <dt>Offset (B)</dt>
-            <dd>{number(node[9])}</dd>
+            <dd>{mlx ? '—' : number(node[9])}</dd>
             {!module && (
               <>
                 <dt>Flags</dt>
@@ -247,9 +248,11 @@ export function GraphWalk({ db, view, at, layer, id, choose, back, weights, init
         </section>
       </div>
       <small>
-        {module
-          ? 'Hooks report module returns in order. Edges connect identical returned and consumed tensor objects. Functional operations and internal attention weights can be invisible to hooks. Module parameter links are exact name matches to the checkpoint.'
-          : 'Each point is a runtime tensor. Lines connect recorded input slots. Rims group indexed entries. The outer rails hold unindexed entries. One GPU kernel can fuse several scheduled operations. Shapes list the fastest axis first.'}
+        {mlx
+          ? 'MLX records each decoder block return. Edges connect the same tensor passed between blocks. Internal kernels, strides and offsets are unavailable.'
+          : module
+            ? 'Hooks report module returns in order. Edges connect identical returned and consumed tensor objects. Functional operations and internal attention weights can be invisible to hooks. Module parameter links are exact name matches to the checkpoint.'
+            : 'Each point is a runtime tensor. Lines connect recorded input slots. Rims group indexed entries. The outer rails hold unindexed entries. One GPU kernel can fuse several scheduled operations. Shapes list the fastest axis first.'}
       </small>
     </section>
   )

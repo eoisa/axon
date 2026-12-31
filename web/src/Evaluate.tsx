@@ -1,4 +1,6 @@
-import { useEffect, useMemo, useState } from 'react'
+import { DeviceOptions, RuntimeContext, supportsDevice } from './Runtime'
+import type { Device } from './data'
+import { useContext, useEffect, useMemo, useState } from 'react'
 import {
   ArrowUp,
   ArrowRight,
@@ -24,7 +26,7 @@ type Request = {
   suite: 'capability' | 'compatibility'
   sources: Source[]
   cases?: Question[] | null
-  device: 'auto' | 'cpu'
+  device: Device
   tokens: number
   rounds: number
   seed: number
@@ -202,6 +204,8 @@ export function Evaluate({
   const varied = cfg.suite === 'capability'
   const body = useMemo(() => ({ ...cfg, cases: varied ? (custom ?? null) : null }), [cfg, custom, varied])
   const full = cfg.sources
+  const devices = full.map((s) => models.find((m) => m.id === s.model_id))
+  const supported = supportsDevice(useContext(RuntimeContext), devices, cfg.device)
   const possible = [...new Set([...full.map((t) => t.model_id), ...models.map((m) => m.id)])].flatMap((id) =>
     chooseSource(id, runs),
   )
@@ -231,7 +235,7 @@ export function Evaluate({
     }
   }, [body, loading])
   async function start() {
-    if (!plan || loading || busy) return
+    if (!plan || loading || busy || !supported) return
     working(true)
     warn('')
     try {
@@ -487,16 +491,21 @@ export function Evaluate({
               value={cfg.device}
               onChange={(e) => change({ device: e.target.value as Request['device'] })}
             >
-              <option value="auto">Auto</option>
-              <option value="cpu">CPU</option>
+              <DeviceOptions sources={devices} device={cfg.device} />
             </select>
           </label>
+          {!supported && (
+            <p className="error" role="alert">
+              {cfg.device.toUpperCase()} is unavailable for one or more sources. Choose a different execution
+              device or remove those sources.
+            </p>
+          )}
           {(issue || error) && (
             <p className="error" role="alert">
               {issue || error}
             </p>
           )}
-          <button className="primary" type="submit" disabled={!plan || busy}>
+          <button className="primary" type="submit" disabled={!plan || busy || !supported}>
             <Play size={15} />
             {busy ? 'Starting…' : 'Run evaluation'}
           </button>
@@ -552,16 +561,16 @@ function Plan({ plan, varied, problem }: { plan?: Preview; varied: boolean; prob
         <>
           <div className="eval-facts">
             <div>
-              <b>{plan.cases.length}</b>Questions
+              <b>{plan.cases.length}</b> {plan.cases.length === 1 ? 'Question' : 'Questions'}
             </div>
             <div>
-              <b>{plan.sources.length}</b>Sources
+              <b>{plan.sources.length}</b> {plan.sources.length === 1 ? 'Source' : 'Sources'}
             </div>
             <div>
-              <b>{fmt(plan.total)}</b>Answers
+              <b>{fmt(plan.total)}</b> {plan.total === 1 ? 'Answer' : 'Answers'}
             </div>
             <div>
-              <b>{fmt(plan.tokens_max)}</b>Max output tokens
+              <b>{fmt(plan.tokens_max)}</b> Max output tokens
             </div>
           </div>
           <p>
@@ -597,8 +606,11 @@ function Plan({ plan, varied, problem }: { plan?: Preview; varied: boolean; prob
       ) : (
         <>
           <p>
-            Test {plan.sources.length} {plan.sources.length === 1 ? 'source' : 'sources'} one at a time. A
-            runtime failure leaves the remaining checks queued.
+            {plan.sources.length === 1
+              ? 'Test this source in four steps.'
+              : 'Test ' +
+                plan.sources.length +
+                ' sources one at a time. A failure on one source does not stop the rest.'}
           </p>
           <div className="eval-steps">
             {[
@@ -697,7 +709,8 @@ export function EvaluationReport({ job }: { job: Job }) {
         </div>
         {data.suite === 'capability' ? (
           <p>
-            {data.cases.length} questions · {data.settings.max_losses} allowed losses · minimum{' '}
+            {data.cases.length} {data.cases.length === 1 ? 'question' : 'questions'} ·{' '}
+            {data.settings.max_losses} allowed {data.settings.max_losses === 1 ? 'loss' : 'losses'} · minimum{' '}
             {Math.round(100 * data.settings.min_pass)}% · {data.settings.tokens} tokens per answer.{' '}
             {data.sources.length > 1
               ? 'The first source is the baseline. Each lost item counts even if another answer improves.'

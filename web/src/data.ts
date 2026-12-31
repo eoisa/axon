@@ -32,6 +32,7 @@ export type Sets = {
 }
 export type Preset = 'adaptive' | 'refusal' | 'preamble'
 export type Range = [number, number]
+export type Device = 'auto' | 'cpu' | 'mlx' | 'cuda'
 export type Recipe = {
   model_id: string
   preset: Preset
@@ -47,7 +48,7 @@ export type Recipe = {
   max_kl: number
   scope: 'both' | 'ffn'
   orthogonalize: boolean
-  device: 'cpu' | 'auto'
+  device: Device
   sample_tokens: number
   name?: string
 }
@@ -61,6 +62,11 @@ export type Info = {
     ram: number
     available: number
     native: boolean
+    gguf_cpu?: boolean
+    gguf_cuda?: boolean
+    torch_cuda?: boolean
+    mlx?: boolean
+    mlx_families?: string[]
     retained?: boolean
     observer?: boolean
     transformers: boolean

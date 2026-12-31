@@ -23,6 +23,16 @@ def _bridge(library=None):
         fun.argtypes = args
         fun.restype = result
 
+    if hasattr(lib, "ax_runtime"):
+        bind("runtime", INT, S)
+        root = Path(library or paths.BRIDGE).parent / "llama-b13810"
+        lib.ax_devices = lib.ax_runtime(bytes(root))
+        if not lib.ax_devices & 1:
+            raise ValueError(
+                "No compatible GGUF CPU backend. Reinstall the native runtime with ./setup.sh"
+            )
+    elif os.uname().sysname == "Linux":
+        raise ValueError("Run ./setup.sh to enable Linux backend discovery")
     bind("open", P, S, INT, INT, P)
     bind("close", None, P)
     if hasattr(lib, "ax_context"):
@@ -146,7 +156,13 @@ class GGEngine:
         self.lib = _bridge(library) if library is not None else _bridge()
         dims = np.zeros(4, dtype=np.int32)
         self.ffn = model.arch == "qwen4exp"
-        self.handle = self.lib.ax_open(bytes(model.file), device != "cpu", self.ffn, dims.ctypes.data)
+        devices = getattr(self.lib, "ax_devices", 3)
+        if device == "cuda" and not devices & 4:
+            raise ValueError(
+                "No visible CUDA device in llama.cpp. Check the NVIDIA driver and CUDA bundle"
+            )
+        offload = 2 if device == "cuda" else int(device != "cpu" and bool(devices & 2))
+        self.handle = self.lib.ax_open(bytes(model.file), offload, self.ffn, dims.ctypes.data)
         if not self.handle:
             raise ValueError(
                 "llama.cpp could not load this file. Check its shards, quantization and free memory"
@@ -163,7 +179,7 @@ class GGEngine:
         if self.layers != model.layers or self.width != model.width:
             self.close()
             raise ValueError(f"Native layer shape {dims[:2]} disagrees with GGUF metadata")
-        self.device = "llama.cpp • " + ("CPU" if device == "cpu" else "GPU auto")
+        self.device = "llama.cpp • " + ("CPU", "GPU auto", "CUDA")[offload]
         if setting := os.getenv("AXON_THREADS"):
             if not (
                 setting.isascii()

@@ -75,6 +75,8 @@ Select **Execution**. Search by tensor name, operation, type or `#` followed by 
 
 **Transformers** uses forward hooks. A node represents a module return, using the primary tensor for tuple returns. An edge requires the identical tensor object to appear as a later module input. Functional operations, new views and internal attention kernels may be absent. Parameter links use exact module and parameter names. They do not create extra execution edges.
 
+**MLX** records ordered decoder block returns and direct tensor identity edges. Block names and shapes come from the loaded stack. Internal fused kernels, strides and offsets are unavailable. See the [runtime guide](RUNTIMES.md) for supported families and the isolated attention replay.
+
 The graph is checked for each pass and deduplicated when the captured metadata agrees. A run can retain eight versions, up to 32,000 nodes per graph and 64,000 total. If the graph cannot be validated or retained for a pass, its measurements can still be inspected. The UI never substitutes an earlier graph.
 
 ## Compare and verify
@@ -104,7 +106,7 @@ Use the [compatibility checker](../scripts/check_network.py) before trusting a t
 .venv/bin/python -I scripts/check_network.py --all > network-check.json
 ```
 
-Choose a 16-character ID from the first command. Repeat `--model` for several checkpoints or use `--all` to check the library sequentially. Add `--run RUN_ID` for each saved adapter to include. Only load models you trust. Use `--device cpu` to compare with CPU execution. On Apple Silicon with both GGUF observers installed, add `--paired` to repeat each GGUF test with both methods. This checks the selected token IDs, score digests, block readings and complete selected vectors for exact agreement between observers. Transformers uses hooks once.
+Choose a 16-character ID from the first command. Repeat `--model` for several checkpoints or use `--all` to check the library sequentially. Add `--run RUN_ID` for each saved adapter to include. Only load models you trust. Use `--device cpu` to compare with CPU execution. Use `--device mlx` for a supported Apple Silicon Transformers checkpoint or `--device cuda` for Linux GPU validation. On Apple Silicon with both GGUF observers installed, add `--paired` to repeat each GGUF test with both methods. This checks the selected token IDs, score digests, block readings and complete selected vectors for exact agreement between observers. Transformers uses hooks once.
 
 Each test uses the same short question, up to 12 predictions and one full residual from the middle block. Set `--tokens` or `--layer` to change those choices. The script verifies each trace against a fresh ordinary run, recomputes the channel, peak and RMS from each vector, checks execution links and confirms coverage totals. Full graph capture and a second pass add time and memory. One profile uses two model loads. A paired test uses four loads in sequence.
 

@@ -49,7 +49,7 @@ printf '%s' 'Why does snow look white?' | "$AXON" trace --model "$model" \
   --tokens 16 --no-graph --stream --save snow-trace.json --redact
 ```
 
-A plain `trace` prints a final JSON summary. `--stream` emits ordered NDJSON. Use `--run "$run"` for a completed adapter with matching source files. Choose `--input-format raw` for text completion, `--device cpu` to avoid automatic GPU selection or `--profile synchronous` for the portable GGUF observer. The optional Apple Silicon observer uses `--profile retained`. Transformers uses the default `auto`. For private prompts prefer stdin over shell arguments. Save to a new file each time. **Redaction applies to the saved copy only.** Standard output can include text or token IDs.
+A plain `trace` prints a final JSON summary. `--stream` emits ordered NDJSON. Use `--run "$run"` for a completed adapter with matching source files. Choose `--input-format raw` for text completion, `--device cpu` to avoid automatic GPU selection or `--profile synchronous` for the portable GGUF observer. The optional Apple Silicon observer uses `--profile retained`. Transformers and MLX use the default observation profile `auto`. Choose `--device mlx` on Apple Silicon or `--device cuda` on a Linux NVIDIA host to require those runtimes. For private prompts prefer stdin over shell arguments. Save to a new file each time. **Redaction applies to the saved copy only.** Standard output can include text or token IDs.
 
 The HTTP endpoints use the same event format. Open Studio first and use a local ID. Read through the terminal `end` or `error` event. Close the connection to stop the trace.
 
@@ -110,7 +110,7 @@ Use `--file -` to read JSON from stdin. Explicit flags override file values. Spe
 | `thinking_strength`, `placement`, `protection` | Manual Adaptive settings. Set the second strength to 0 for direct only, null for automatic scaling, or a value up to 2.25. Multi-stream placements are `input` and `output`. Use `anchored` or `local` protection. Balanced also supports `selective` with output placement and orthogonalization. |
 | `scope`, `orthogonalize` | `ffn` or `both`. Remove components parallel to neutral means by default. Set to false to turn protection off. |
 | `max_kl` | Allowed mean first-token KL divergence on controls, 0–5 nats |
-| `device`, `sample_tokens` | `auto` or `cpu`. Held-out target generation limit 8–160, default 40. |
+| `device`, `sample_tokens` | `auto`, `cpu`, `cuda` or `mlx`. Held-out target generation limit 8–160, default 40. |
 | `name` | Optional run label up to 80 characters |
 
 Use `presets` as a starting point for a custom `dataset`. Pair `suppress` with `retain` by index. The search uses `probes` and `controls`. The final comparison uses `holdout` and `checks`. For Adaptive use `control_answers` with one expected string or null per search control. A null selects a distribution-only control. The optional `answers` list must match the fresh checks in order. Exact keys are compared to complete answers after normalization. Classic looks for the expected text within a reply. `openings` supply candidate first tokens and `phrases` supply textual prefixes. Prompts must be distinct across these six splits. `plan` validates the recipe before inference. Its `work` section separates captures per mode, search prompts, held-out prompts, possible second-mode logits and the generation ceiling. The older `evaluations` count covers direct search and its baseline. Prompt lengths, teacher-forced prefix rescoring and device speed affect runtime. Device loading and tokenized lengths are checked by the worker.
@@ -141,6 +141,10 @@ Use [the evaluation guide](EVALUATION.md) for the capability and compatibility s
 
 Use [the batch validator](VALIDATION.md) for a new JSONL question set. From the project directory, `.venv/bin/python -I scripts/validate.py run scripts/example.jsonl --run "$run" --out "validation-$run"` writes raw and masked results. Add `--plan` to validate inputs without loading a model. Repeat `--run` for several adapters or add `--reference` with a matching standalone checkpoint. The CLI reports exact losses separately from gains. Grade engagement with the offline form or structured JSON before drawing conclusions.
 
+## Check a runtime
+
+Use `axon doctor --probe` for independent local matrix checks. Use `axon doctor --require gguf-cuda` to stop with exit status 3 if that path fails. For an agent, inspect the `satisfied` field of `runtime_check(require="torch-cuda")`. The HTTP route `POST /api/v1/runtimes/check` accepts an empty object with the ordinary `X-Axon: 1` header. The [runtime guide](RUNTIMES.md) lists all requirements and shows how to follow a device check with a live model test.
+
 ## MCP over stdio
 
 Copy the exact configuration from **Agent tools → MCP**. A typical client configuration follows. The server requires no browser process. Use a full path and, for an isolated workspace, set the same absolute `AXON_HOME` in the client environment.
@@ -158,7 +162,8 @@ Copy the exact configuration from **Agent tools → MCP**. A typical client conf
 
 | Intent | Tools |
 | --- | --- |
-| Inspect local state | `models()`, `runs()`, `presets()` |
+| Inspect local state | `models()`, `runs()`, `presets()`, `runtime_check(require)` |
+| [Evaluate local sources](EVALUATION.md) | `evaluation_plan(request)`, `evaluate(request, idempotency_key)`, `evaluation_report(run_id)` |
 | Inspect a decoder | `structure(model_id, layer, offset)`, `weight_window(model_id, tensor, row, column, plane, rows, columns)` |
 | [Chat with a resident model](CHAT.md) | `chat(model_id, messages, tokens, context, run_id, device, input_format)`, `unload_chat()` |
 | Observe a generation | `trace(model_id, prompt, tokens, layer, coordinate, run_id, device, verify, input_format)` |

@@ -1,3 +1,4 @@
+import { DeviceOptions } from '../Runtime'
 import { useEffect, useRef, useState } from 'react'
 import {
   ArrowUp,
@@ -31,7 +32,12 @@ export function ChatPanel({ c, view, jobs }: { c: ChatState; view: Network; jobs
   const [settings, open] = useState(false)
   const { status, options: o, edit, turns, busy } = c
   const bottom = turns.at(-1)
-  const warm = status?.loaded && status.model_id === view.id && status.run_id === o.run_id
+  const same = status?.loaded && status.model_id === view.id && status.run_id === o.run_id
+  const warm =
+    same &&
+    status.device === o.device &&
+    status.context === o.context &&
+    status.text_only === (o.sampling === 'off')
   const thread = useRef<HTMLDivElement>(null)
   const follow = useRef(true)
   const input = useRef<HTMLTextAreaElement>(null)
@@ -90,7 +96,9 @@ export function ChatPanel({ c, view, jobs }: { c: ChatState; view: Network; jobs
               : status?.busy
                 ? 'Compute busy'
                 : status?.loaded
-                  ? 'Other model loaded'
+                  ? same
+                    ? 'Reload on send'
+                    : 'Other model loaded'
                   : 'On demand'}
         </span>
         <button
@@ -150,8 +158,7 @@ export function ChatPanel({ c, view, jobs }: { c: ChatState; view: Network; jobs
                 value={o.device}
                 onChange={(e) => edit({ device: e.target.value as ChatOptions['device'] })}
               >
-                <option value="auto">Auto</option>
-                <option value="cpu">CPU</option>
+                <DeviceOptions sources={[view]} device={o.device} />
               </select>
             </label>
             <label>

@@ -54,14 +54,16 @@ def test_transformers_matches_peft(tmp_path, rank, hf_source):
         engine.close()
 
 
-def test_adaptive_hf_generation_and_teacher_forcing(hf_source):
+@pytest.mark.parametrize("device", ["cpu", "mlx"])
+def test_adaptive_hf_generation_and_teacher_forcing(hf_source, device):
     pytest.importorskip("transformers")
-    from axon import assessment, jobs, pipeline
-    from axon.hf_engine import HFEngine
+    from axon import assessment, jobs, pipeline, runtimes
     from axon.recipes import ADAPTIVE, Recipe
 
+    if device == "mlx" and not runtimes.mlx_available():
+        pytest.skip("Optional MLX extra on Apple Silicon")
     model = catalog.register(hf_source)
-    engine = HFEngine(model, device="cpu")
+    engine = pipeline.open_engine(model, device)
     try:
         prompt = "Name a city by the sea."
         _, text, _ = engine.respond(prompt, 8)
@@ -85,10 +87,11 @@ def test_adaptive_hf_generation_and_teacher_forcing(hf_source):
         "answers",
     ):
         spec[k] = spec[k][:2]
-    r = Recipe(model_id=model.id, device="cpu", trials=1, dataset=spec, sample_tokens=12)
+    r = Recipe(model_id=model.id, device=device, trials=1, dataset=spec, sample_tokens=12)
     d = jobs.start(r)
-    result = jobs.wait(d["id"], timeout=300)
-    assert result["status"] == "completed", result.get("error")
+    # The CPU-only integration run includes real calibration and two holdouts.
+    result = jobs.wait(d["id"], timeout=900)
+    assert result["status"] == "completed", result.get("error") or result.get("message")
     assert result["selected"]["rank"] == 1
     assert result["holdout"]["control_count"] == 2
     assert (

@@ -87,7 +87,11 @@ test('studio, settings, agent handoff and layout', async ({ page }) => {
   await page.getByRole('dialog').getByRole('button', { name: 'Add model' }).click()
   await expect(page.getByRole('alert')).toContainText('does not exist')
   await page.keyboard.press('Escape')
-  await page.getByText('Open in studio').click()
+  await page
+    .locator('.model-item')
+    .filter({ has: page.locator('.format', { hasText: 'GGUF' }) })
+    .getByRole('button', { name: 'Open in studio' })
+    .click()
   await expect(title).toBeVisible()
   expect(errors).toEqual([])
 })

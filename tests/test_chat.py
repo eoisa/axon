@@ -75,21 +75,29 @@ def test_revision_and_adapter(starter):
         prepare(req(starter, run_id="0" * 12))
 
 
-def exercise(model):
+def exercise(model, device="auto"):
     responses = []
     for sampling in ("off", "every", "overview"):
         q = req(
             model,
             sampling=sampling,
+            device=device,
             tokens=18,
-            context=4096,
-            messages=[dict(role="user", content=" red" * 605 + " List 30 other colors.")],
+            context=8192 if device == "mlx" else 4096,
+            messages=[
+                dict(
+                    role="user",
+                    content=" red" * (7100 if device == "mlx" else 605) + " List 30 other colors.",
+                )
+            ],
         )
         engine = Conversation(q)
         try:
             audit = []
             rows = list(engine.turn(q, audit=audit))
-            assert rows[0]["inputs"] > 512
+            assert rows[0]["inputs"] > (7000 if device == "mlx" else 512)
+            if device == "mlx":
+                assert rows[0]["context"] == 8192
             assert rows[1] == dict(event="prefill", processed=512)
             tokens = [r for r in rows if r["event"] == "token"]
             assert rows[-1]["predictions"] == len(audit) == len(tokens)
@@ -101,7 +109,7 @@ def exercise(model):
             assert rows[-1]["samples"] == sum(s["cells"] is not None for s in tokens)
             assert rows[-1]["elapsed_ms"] >= rows[-1]["first_ms"] > 0
             second = []
-            list(engine.turn(req(model, sampling=sampling), True))
+            list(engine.turn(req(model, sampling=sampling, device=device, context=q.context), True))
             replay = list(engine.turn(q, True, audit=second))
             assert replay[0]["reused"] and audit == second
             responses.append(([t["id"] for t in tokens], audit, tokens[-1]["text"]))
@@ -114,11 +122,16 @@ def test_batched_gguf_and_identical_decoding(starter):
     exercise(starter)
 
 
-def test_batched_transformers_and_identical_decoding():
+@pytest.mark.parametrize("device", ["auto", "mlx"])
+def test_batched_transformers_and_identical_decoding(device):
+    from axon import runtimes
+
+    if device == "mlx" and not runtimes.mlx_available():
+        pytest.skip("Optional MLX extra on Apple Silicon")
     hf = os.getenv("AXON_TEST_HF_MODEL")
     if not hf:
         pytest.skip("Set AXON_TEST_HF_MODEL to a small local instruct model")
-    exercise(catalog.register(Path(hf)))
+    exercise(catalog.register(Path(hf)), device)
 
 
 def test_worker_contention_and_disconnect(starter):

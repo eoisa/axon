@@ -8,7 +8,7 @@ from typing import Literal
 import numpy as np
 from pydantic import ConfigDict, Field, model_validator
 
-from . import catalog, tracing
+from . import catalog, runtimes, tracing
 from .recipes import Schema
 from .structure import digest, structure
 
@@ -26,7 +26,7 @@ class Chat(Schema):
     messages: list[Message] = Field(min_length=1, max_length=129)
     tokens: int = Field(default=384, ge=1, le=1024, strict=True)
     context: Literal[2048, 4096, 8192] = 4096
-    device: Literal["cpu", "auto"] = "auto"
+    device: runtimes.Device = "auto"
     sampling: Literal["overview", "every", "off"] = "overview"
     input_format: Literal["auto", "raw", "chat"] = "auto"
 
@@ -55,6 +55,7 @@ class Chat(Schema):
 
 def prepare(request):
     model = catalog.lookup(request.model_id)
+    runtimes.check(model, request.device)
     if not model.traceable:
         raise ValueError(model.trace_reason)
     view = structure(model)
@@ -121,10 +122,6 @@ def native_format(engine, messages):
 
 class Conversation:
     def __init__(self, request):
-        from .gg_engine import GGEngine
-        from .hf_engine import HFEngine
-        from .observe import Modules, Native
-
         model, view = prepare(request)
         self.model = model
         self.key = request.key()
@@ -137,14 +134,12 @@ class Conversation:
         if request.run_id:
             directory, self.adapter = tracing._adapter(model, request.run_id)
         if request.sampling == "off":
-            self.engine = (
-                GGEngine(model, request.device, context=request.context)
-                if self.gg
-                else HFEngine(model, request.device, tracing=True)
-            )
+            self.engine = runtimes.inference(model, request.device, context=request.context)
         else:
             args = (model, request.device, "auto", False, self.cfg, 0)
-            self.observer = Native(*args, context=request.context) if self.gg else Modules(*args)
+            self.observer = runtimes.observer(model, request.device)(
+                *args, **({"context": request.context} if self.gg else {})
+            )
             self.engine = self.observer.engine
         try:
             self.engine.configure()
@@ -204,7 +199,7 @@ class Conversation:
     def step(self, ids, reset, measure):
         e = self.engine
         o = self.observer
-        if self.gg:
+        if self.gg or getattr(e, "mlx", False):
             if measure:
                 scores, values = o.batch(ids, reset=reset, tail=True)
             else:
