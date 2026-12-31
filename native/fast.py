@@ -131,7 +131,9 @@ def core(destination):
 
 def build():
     if platform.system() != "Darwin" or platform.machine() != "arm64":
-        raise RuntimeError("The optional retained observer needs Apple Silicon and b13810. Use ./setup.sh for synchronous capture.")
+        raise RuntimeError(
+            "The optional retained observer needs Apple Silicon and b13810. Use ./setup.sh for synchronous capture."
+        )
     for path, want in EXPECTED.items():
         if digest(path) != want:
             raise RuntimeError(

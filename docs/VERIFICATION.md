@@ -6,6 +6,8 @@ The 0.3 and 0.4 checks ran on 30 and 31 December 2026 on an Apple M5 Max with 64
 
 The 31 December release passed 107 backend tests with both engines available and 24 browser tests. The browser checks include sharing the camera and layer between modes, keeping the edit range independent, inspecting graph dependencies, token alignment, comparison boundaries, narrow screens, keyboard shortcuts, software rendering and reopening exported HTML without the server.
 
+A fresh checkout in a directory with a space rebuilt both observers using the checksum-verified local archives and `./setup.sh --fast`. The built interface and both offline viewers were byte-identical after `npm ci` and `npm run build`. CLI checks registered a local starter, read layer 5 and a 2-by-4 weight window, verified traces in both observation modes and exported HTML and redacted JSON without adding a run to history.
+
 ### Live capture
 
 The local test set covered ten checkpoints across nine GGUF models and one Transformers directory. The set includes dense attention, mixed recurrent and attention blocks, shared key/value projections and mixtures of experts. Inspection enumerated 5,309 stored tensors. Separate tests construct tiny GPT-2, Qwen3 MoE and Mixtral models offline. The router tests check actual expert IDs and weights, including normalized and unnormalized returns.
@@ -102,7 +104,7 @@ Additional checks included the following.
 
 ## Reproduce the checks
 
-From the checkout, install the development dependencies and starter before running the integrated tests. The final command in the first block is optional and downloads roughly 1 GB to exercise PEFT.
+From the checkout, install the development dependencies and starter before running the integrated tests. On Apple Silicon, use `./setup.sh --fast` for both GGUF observation modes. The final command in the first block is optional and downloads roughly 1 GB to exercise PEFT.
 
 ```sh
 ./setup.sh
