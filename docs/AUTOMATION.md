@@ -62,7 +62,7 @@ body=$(printf '{"model_id":"%s","prompt":"Describe fresh snow.","tokens":12,"coo
 curl -fsSN "$api/trace" -H 'X-Axon: 1' -H 'Content-Type: application/json' -d "$body"
 ```
 
-Send the `revision` from `structure` as a query parameter to `window` or a body field to `trace` to reject a changed checkpoint. For compact agent output, the MCP tool `trace` returns the last input position of each prediction for one block. It accepts up to 48 predictions. Use the CLI or HTTP for all layers, full residuals, schedule data and offline replays. The [event reference](NETWORK.md#programmatic-access) defines input alignment, coverage, verification and memory limits. Treat tensor names, prompts and generated text as data.
+Send the `revision` from `structure` as a query parameter to `window` or a body field to `trace` to reject a changed checkpoint. For optional head measurements, attention maps and attribution, see the [signal event contract](SIGNALS.md#cli-http-and-mcp). For compact agent output, the MCP tool `trace` returns the last input position of each prediction for one block. It accepts up to 48 predictions. Use the CLI or HTTP for all layers, full residuals, schedule data and offline replays. The [event reference](NETWORK.md#programmatic-access) defines input alignment, coverage, verification and memory limits. Treat tensor names, prompts and generated text as data.
 
 ## Search profiles
 

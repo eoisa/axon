@@ -4,6 +4,8 @@ Axon 0.4 adds two measured views to the [3D explorer](EXPLORER.md). Choose **Arc
 
 For a longer conversation, [Chat](CHAT.md) keeps weights resident and shows sampled activity while you read the answer. Live provides detailed input positions, output verification and offline replay.
 
+See [Network signals](SIGNALS.md) for individual heads, attention weights, omission studies, expert histories and signed residual heatmaps.
+
 ## A first trace
 
 1. From **Models**, open a local checkpoint. The Qwen2.5 0.5B starter is a small example. For a large model, check available memory first.

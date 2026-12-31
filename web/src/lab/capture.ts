@@ -22,6 +22,11 @@ export type Settings = {
   profile: 'auto' | 'synchronous' | 'retained'
   graph: boolean
   verify: boolean
+  heads?: boolean
+  attention_layer?: number | null
+  attribute?: number
+  attribute_from?: number | null
+  target_step?: number
 }
 
 async function read(request: Settings, view: Network, signal: AbortSignal, notify: (e: Event) => void) {
@@ -97,6 +102,11 @@ export function useCapture(
     profile: 'auto',
     graph: true,
     verify: false,
+    heads: false,
+    attention_layer: null,
+    attribute: 0,
+    attribute_from: null,
+    target_step: 0,
     ...saved?.request,
     run_id: initialRun || null,
   })
@@ -135,11 +145,11 @@ export function useCapture(
     },
     [],
   )
-  async function start() {
+  async function start(request: Settings = settings) {
     if (!view || recording || running.current) return
     const controller = new AbortController()
     running.current = controller
-    sent.current = settings
+    sent.current = request
     setBusy(true)
     setError('')
     seek(null)
@@ -153,7 +163,7 @@ export function useCapture(
         setTrace({ ...s, positions: s.positions.slice(), steps: s.steps.slice(), graphs: s.graphs.slice() })
     }
     try {
-      await read(settings, view, controller.signal, (e) => {
+      await read(request, view, controller.signal, (e) => {
         accept(s, view, e)
         if (!paint) paint = requestAnimationFrame(publish)
       })
@@ -190,6 +200,12 @@ export function useCapture(
     busy,
     error,
     start,
+    repeat: (extra: Partial<Settings>) => {
+      if (!sent.current || busy || recording) return
+      const next = { ...sent.current, ...extra }
+      setSettings(next)
+      return start(next)
+    },
     stop: () => running.current?.abort(),
     clear,
     current,

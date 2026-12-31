@@ -43,7 +43,12 @@ export function Inference({
   const showing = s.prompt && current
   const coordValid =
     Number.isInteger(settings.coordinate) && settings.coordinate >= 0 && settings.coordinate < view.width
-  const ready = !!settings.prompt.trim() && !busy && coordValid
+  const signalValid =
+    !settings.attribute ||
+    (Number.isInteger(settings.target_step) &&
+      (settings.target_step ?? 0) >= 0 &&
+      (settings.target_step ?? 0) < settings.tokens)
+  const ready = !!settings.prompt.trim() && !busy && coordValid && signalValid
   const detail = s.prompt
   const isGG = view.format === 'GGUF'
   const head = s.prompt?.tokens.length || 0
@@ -165,7 +170,86 @@ export function Inference({
                 />
                 Verify output
               </label>
+              <label className="lab-check">
+                <input
+                  type="checkbox"
+                  checked={!!settings.heads}
+                  disabled={busy || !view.layers.some((b) => !!b.heads)}
+                  onChange={(e) => edit({ heads: e.target.checked })}
+                />
+                Head outputs
+              </label>
+              <label>
+                Attention map
+                <select
+                  aria-label="Attention map"
+                  disabled={busy}
+                  value={settings.attention_layer ?? ''}
+                  onChange={(e) => edit({ attention_layer: e.target.value === '' ? null : +e.target.value })}
+                >
+                  <option value="">Off</option>
+                  {view.layers
+                    .filter((b) => !!b.heads && b.heads <= 1024)
+                    .map((b) => (
+                      <option key={b.index} value={b.index}>
+                        Layer {b.index}
+                      </option>
+                    ))}
+                </select>
+              </label>
+              <label>
+                Token attribution
+                <select
+                  aria-label="Token attribution"
+                  disabled={busy}
+                  value={settings.attribute || 0}
+                  onChange={(e) => edit({ attribute: +e.target.value })}
+                >
+                  <option value="0">Off</option>
+                  {[4, 8, 16, 32].map((n) => (
+                    <option value={n} key={n}>
+                      {n} positions
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {!!settings.attribute && (
+                <>
+                  <label>
+                    Prediction
+                    <input
+                      type="number"
+                      aria-label="Attribution prediction"
+                      min={1}
+                      max={settings.tokens}
+                      required
+                      disabled={busy}
+                      value={Number.isNaN(settings.target_step) ? '' : (settings.target_step ?? 0) + 1}
+                      onChange={(e) => edit({ target_step: e.target.valueAsNumber - 1 })}
+                    />
+                  </label>
+                  <label>
+                    First position
+                    <input
+                      type="number"
+                      aria-label="First attribution position"
+                      min={0}
+                      max={511}
+                      placeholder="Last N"
+                      disabled={busy}
+                      value={settings.attribute_from ?? ''}
+                      onChange={(e) =>
+                        edit({ attribute_from: e.target.value === '' ? null : e.target.valueAsNumber })
+                      }
+                    />
+                  </label>
+                </>
+              )}
               <small>
+                {settings.heads && 'Head outputs measure RMS by query head. '}
+                {settings.attention_layer != null && 'Attention maps use a separate full-prefix replay. '}
+                {!!settings.attribute &&
+                  'Each attribution removes one input and runs another pass. Positions count from zero, including template tokens. '}
                 {settings.focus_layer != null && (
                   <>
                     Capturing {number(view.width * view.config.streams)} values per input at L
@@ -182,6 +266,11 @@ export function Inference({
                   : 'Hooks record decoder outputs and module calls.'}
               </small>
             </div>
+          )}
+          {!options && !signalValid && (
+            <button type="button" className="link" onClick={() => toggle(true)}>
+              Choose a prediction within the current limit
+            </button>
           )}
           {!options && !coordValid && (
             <button type="button" className="link" onClick={() => toggle(true)}>
@@ -242,12 +331,20 @@ export function Inference({
               />
             </label>
             {busy ? (
-              <button type="button" className="secondary" onClick={c.stop}>
+              <button
+                key="stop-trace"
+                type="button"
+                className="secondary"
+                onClick={(e) => {
+                  e.preventDefault()
+                  c.stop()
+                }}
+              >
                 <Square size={13} />
                 Stop trace
               </button>
             ) : (
-              <button type="submit" className="primary" disabled={!ready}>
+              <button key="submit-trace" type="submit" className="primary" disabled={!ready}>
                 <AudioLines size={16} />
                 Run trace
               </button>

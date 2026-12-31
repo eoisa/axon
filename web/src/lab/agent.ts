@@ -29,7 +29,22 @@ export const ActiveNetwork = createContext<RefObject<AgentView> | null>(null)
 
 export function shareControls(s: Settings): Controls {
   const { device, profile, graph, tokens, run_id, input_format, focus_layer, coordinate, verify } = s
-  return { device, profile, graph, tokens, run_id, input_format, focus_layer, coordinate, verify }
+  return {
+    device,
+    profile,
+    graph,
+    tokens,
+    run_id,
+    input_format,
+    focus_layer,
+    coordinate,
+    verify,
+    heads: s.heads,
+    attention_layer: s.attention_layer,
+    attribute: s.attribute,
+    attribute_from: s.attribute_from,
+    target_step: s.target_step,
+  }
 }
 export function quote(s: string) {
   return "'" + s.replaceAll("'", "'\\''") + "'"
@@ -69,7 +84,7 @@ export function networkCommands(snapshot: AgentView, model: Model | undefined, c
       mcp: { model_id: id, tensor: name, ...coordinates },
     }
   }
-  const s = panel?.controls ?? {
+  const s: Controls = panel?.controls ?? {
     input_format: 'auto',
     tokens: 16,
     run_id: null,
@@ -101,6 +116,12 @@ export function networkCommands(snapshot: AgentView, model: Model | undefined, c
     if (s.profile !== 'auto') fields.push('--profile', s.profile)
     if (!s.graph) fields.push('--no-graph')
     if (s.verify) fields.push('--verify')
+    if (s.heads) fields.push('--heads')
+    if (s.attention_layer != null) fields.push('--attention-layer', s.attention_layer)
+    if (s.attribute) {
+      fields.push('--attribute', s.attribute, '--target-step', s.target_step ?? 0)
+      if (s.attribute_from != null) fields.push('--attribute-from', s.attribute_from)
+    }
     const body = JSON.stringify({ model_id: id, revision, prompt: example, ...s })
     trace = {
       cli: "printf '%s' " + quote(example) + ' | ' + cli + ' trace ' + fields.join(' ') + ' --stream',
@@ -116,6 +137,11 @@ export function networkCommands(snapshot: AgentView, model: Model | undefined, c
         run_id: s.run_id,
         device: s.device,
         verify: s.verify,
+        heads: s.heads,
+        attention_layer: s.attention_layer,
+        attribute: s.attribute,
+        attribute_from: s.attribute_from,
+        target_step: Math.min(s.target_step ?? 0, 47),
       },
     }
   }

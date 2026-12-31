@@ -2,7 +2,7 @@
 
 Axon is a local studio for exploring language models, watching inference and testing reversible edits. Inspect a checkpoint in 3D, follow a prompt through the decoder and compare the same input across model versions. The studio, command line, HTTP API and MCP tools use the same local engines.
 
-[Quick start](#quick-start) · [Conversation](docs/CHAT.md) · [Network views](docs/NETWORK.md) · [3D layer explorer](docs/EXPLORER.md) · [Balanced profile](docs/BALANCED.md) · [Automation](docs/AUTOMATION.md) · [Research and method](docs/RESEARCH.md) · [Test results](docs/VERIFICATION.md)
+[Quick start](#quick-start) · [Conversation](docs/CHAT.md) · [Network views](docs/NETWORK.md) · [Network signals](docs/SIGNALS.md) · [3D layer explorer](docs/EXPLORER.md) · [Balanced profile](docs/BALANCED.md) · [Automation](docs/AUTOMATION.md) · [Research and method](docs/RESEARCH.md) · [Test results](docs/VERIFICATION.md)
 
 ![Live inference with 40 decoder blocks, next-token probabilities, measured outputs and expert selections](docs/network.png)
 
@@ -10,7 +10,7 @@ Axon is a local studio for exploring language models, watching inference and tes
 
 - **Stylized** keeps the animated layer explorer and editing controls.
 - **Architecture** reads actual tensor names, shapes, storage types and values. Isolate a block, inspect attention and expert groups, then return to the whole network.
-- **Live** runs a local prompt. Scrub input tokens, inspect measured residuals and expert selections, or navigate recorded computation dependencies. **Verify output** repeats ordinary generation and checks every token choice and score vector. Pin a trace to compare a saved adapter or a compatible checkpoint.
+- **Live** runs a local prompt. Scrub input tokens, inspect measured residuals and expert selections, or navigate recorded computation dependencies. **Verify output** repeats ordinary generation and checks every token choice and score vector. Pin a trace to compare a saved adapter or a compatible checkpoint. [Signals](docs/SIGNALS.md) adds head output measurements, attention maps, token deletion tests, expert history and activation heatmaps.
 
 - **Chat** keeps model weights loaded between messages. [Start a conversation](docs/CHAT.md), select a model or verified adapter and replay measured samples alongside the reply.
 

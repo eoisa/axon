@@ -93,6 +93,30 @@ def parser():
                 action="store_true",
                 help="Repeat with the ordinary engine and compare every next-token score",
             )
+            p.add_argument(
+                "--heads",
+                action="store_true",
+                help="Measure per-head RMS at available attention blocks",
+            )
+            p.add_argument(
+                "--attention-layer",
+                type=int,
+                help="Replay the observed prefix to inspect all head weights at one zero-based block",
+            )
+            p.add_argument(
+                "--attribute",
+                type=int,
+                default=0,
+                help="Omit up to 32 individual input tokens and rescore a prediction",
+            )
+            p.add_argument(
+                "--attribute-from",
+                type=int,
+                help="Zero-based first input for omission. Defaults to the last N inputs",
+            )
+            p.add_argument(
+                "--target-step", type=int, default=0, help="Zero-based prediction for token attribution"
+            )
             p.add_argument("--no-graph", action="store_true", help="Skip runtime schedule capture")
             p.add_argument("--stream", action="store_true", help="Write ordered NDJSON to stdout")
             p.add_argument("--save", type=Path, help="New .html or .json offline recording")
@@ -196,6 +220,11 @@ async def trace_command(args, model):
         profile=args.profile,
         graph=not args.no_graph,
         verify=args.verify,
+        heads=args.heads,
+        attention_layer=args.attention_layer,
+        attribute=args.attribute,
+        attribute_from=args.attribute_from,
+        target_step=args.target_step,
     )
     _, view = tracing.validate(spec)
     events = []
@@ -211,6 +240,10 @@ async def trace_command(args, model):
             events.append(event)
         if event["event"] == "prompt":
             summary = {k: v for k, v in event.items() if k not in ("event", "tokens")}
+        if event["event"] in {"attention", "attribution"}:
+            summary[event["event"]] = {k: v for k, v in event.items() if k not in ("event", "weights")}
+        if event["event"] == "step" and "heads" in event:
+            summary["measured_heads"] = sum(len(h) for h in event["heads"][-1] if h)
         if event["event"] == "end":
             summary.update({k: v for k, v in event.items() if k != "event"})
     if not summary or "reason" not in summary:

@@ -7,8 +7,10 @@
 #include <unordered_map>
 
 static bool observe(ggml_tensor *, bool, void *);
+static bool unfused_replay=false;
 static llama_context *observed_context(llama_model *model, llama_context_params cp) {
     cp.cb_eval = observe;
+    if(unfused_replay) cp.flash_attn_type=LLAMA_FLASH_ATTN_TYPE_DISABLED;
     return llama_init_from_model(model, cp);
 }
 #define llama_init_from_model observed_context
@@ -114,7 +116,17 @@ int indexed(std::string_view name, std::string_view &part) {
 }
 }
 
+#include "heads.inc"
+
 static bool observe(ggml_tensor *t, bool ask, void *data) {
+    if(weights.out && data==weights.state) {
+        std::string_view op;
+        if(indexed(t->name,op)==weights.layer && op=="kq_soft_max") {
+            if(!ask)weights.read(t);
+            return true;
+        }
+        return !ask;
+    }
     if (!sample.output || data != sample.state) return false;
     graph_tap(t, ask);
 #ifndef AXON_RETAIN
@@ -133,6 +145,10 @@ static bool observe(ggml_tensor *t, bool ask, void *data) {
     std::string_view op;
     int layer = indexed(t->name,op);
     if (layer < 0 || layer >= sample.state->depth) return !ask;
+    if(heads.out && heads.counts[layer] && (op=="kqv_out" || op=="attn_pregate")) {
+        if(!ask) heads.read(t,layer,op=="kqv_out" ? 1:2);
+        return true;
+    }
     auto &r = sample.layers[layer];
     auto record = [&](ggml_tensor *&target) {
         if (target) sample.duplicate = true;
@@ -166,6 +182,8 @@ extern "C" int ax_watch(State *s, float *out, size_t count, int rows, int stream
     sample.layers.assign(s->depth, Reading{});
     sample.x.resize(s->width);
     sample.half.resize(s->width);
+    heads.out=nullptr;
+    heads.info=nullptr;
     sample.output = out;
     sample.detail = nullptr;
     sample.focus = -1;
@@ -197,6 +215,8 @@ extern "C" int ax_read(State *s) {
     }
 #endif
     sample.detail = nullptr;
+    heads.out=nullptr;
+    heads.info=nullptr;
     sample.output = nullptr;
     return sample.duplicate ? -2 : 0;
 }

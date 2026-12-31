@@ -14,7 +14,7 @@ import anyio
 import numpy as np
 from pydantic import ConfigDict, Field, field_validator
 
-from . import catalog, jobs, paths
+from . import catalog, jobs, paths, signals
 from .recipes import Schema
 from .structure import digest, structure
 
@@ -37,6 +37,11 @@ class Trace(Schema):
     profile: Literal["auto", "retained", "synchronous"] = "auto"
     graph: bool = True
     verify: bool = False
+    heads: bool = False
+    attention_layer: int | None = Field(default=None, ge=0, le=2047, strict=True)
+    attribute: int = Field(default=0, ge=0, le=32, strict=True)
+    attribute_from: int | None = Field(default=None, ge=0, le=511, strict=True)
+    target_step: int = Field(default=0, ge=0, le=191, strict=True)
 
     @field_validator("prompt")
     @classmethod
@@ -69,6 +74,15 @@ def validate(request):
     view = structure(model)
     if request.revision and view["revision"] != request.revision:
         raise ValueError("The checkpoint changed. Refresh its structure before tracing")
+    counts = signals.head_counts(view)
+    if request.heads and not any(counts):
+        raise ValueError("This checkpoint does not identify any attention heads")
+    if request.attention_layer is not None and (
+        request.attention_layer >= model.layers or not counts[request.attention_layer]
+    ):
+        raise ValueError("Choose an attention block with known head geometry for the map")
+    if request.attribute and request.target_step >= request.tokens:
+        raise ValueError("The attribution target must fall within the prediction limit")
     streams, k = view["config"]["streams"], view["config"]["top_k"] or 0
     if streams > 32 or k > 128 or model.layers * (4 * streams + 2 * k) > 3000:
         raise ValueError(
@@ -209,7 +223,14 @@ def measure(request):
         input_format = _configure(engine, request)
         if adapter:
             engine.attach(adapter)
+        if request.heads:
+            observer.heads = signals.Heads(observer, signals.head_counts(view))
         ids = observer.start(request.prompt)
+        if (
+            request.heads
+            and sum(observer.heads.counts) * (len(ids) + request.tokens - 1) > signals.MAX_VALUES
+        ):
+            raise ValueError("Use a shorter trace or turn off attention head outputs")
         if not 1 <= len(ids) <= MAX_PROMPT:
             raise ValueError(f"Shorten the prompt to {MAX_PROMPT} tokens including the chat template")
         if request.focus_layer is not None:
@@ -242,6 +263,9 @@ def measure(request):
             "focus_layer": request.focus_layer,
             "graph": request.graph,
             "verify": request.verify,
+            "heads": request.heads,
+            "attention_layer": request.attention_layer,
+            "attribute": request.attribute,
             "mode": "direct",
             "input_format": input_format,
             "sampling": "greedy",
@@ -250,6 +274,7 @@ def measure(request):
         }
         begin = time.perf_counter()
         token = None
+        chosen = []
         emitted = []
         scores_hash = hashlib.sha256()
         measured = routed = positions = 0
@@ -261,6 +286,7 @@ def measure(request):
                 raise ValueError("Unexpected token or layer count in observation")
             key, graph = observer.schedule()
             token, choices = _choices(scores, observer.piece)
+            chosen.append(token)
             stop = observer.stopped(token)
             if not stop:
                 emitted.append(token)
@@ -283,12 +309,22 @@ def measure(request):
             }
             if request.focus_layer is not None:
                 event["vectors"] = _vectors(observer.detail, rows, request, cfg["streams"], model.width)
+            if request.heads:
+                event.update(observer.heads.finish())
             yield event
             measured += n
             routed += gates
             positions += len(rows)
             if stop:
                 break
+        elapsed_ms = (time.perf_counter() - begin) * 1000
+        if request.heads:
+            observer.heads.close()
+        if request.attribute:
+            if isinstance(observer, Modules):
+                observer.silence()
+                observer.past = None
+            yield from signals.deletion(engine, ids, chosen, request)
         if digest(model.signature()) != view["revision"]:
             raise ValueError("Checkpoint changed during the trace")
         yield {
@@ -302,10 +338,12 @@ def measure(request):
             "routed": routed,
             "missing": positions * model.layers - measured,
             "graphs": len(observer.schedules.versions),
-            "elapsed_ms": (time.perf_counter() - begin) * 1000,
+            "elapsed_ms": elapsed_ms,
             "scores_sha256": scores_hash.hexdigest(),
         }
     finally:
+        if getattr(observer, "heads", None):
+            observer.heads.close()
         observer.close()
 
 
@@ -391,6 +429,10 @@ def worker():
                 pipe.write(line({"event": "status", "stage": "queued"}))
                 pipe.flush()
                 with jobs.compute():
+                    if sys.argv[1:] == ["--attention"]:
+                        evidence = json.loads(sys.stdin.buffer.readline(65536))
+                        pipe.write(line(signals.attention_replay(request, evidence)))
+                        return
                     size = 0
                     run = plain if sys.argv[1:] == ["--ordinary"] else measure
                     for event in run(request):
@@ -417,12 +459,12 @@ async def _drain_and_wait(proc):
     await proc.wait()
 
 
-async def _feed(request, ordinary=False):
+async def _feed(request, ordinary=False, *, attention=None):
     proc = await asyncio.create_subprocess_exec(
         sys.executable,
         "-m",
         "axon.tracing",
-        *(["--ordinary"] if ordinary else []),
+        *(["--ordinary"] if ordinary else ["--attention"] if attention else []),
         cwd=paths.ROOT,
         limit=MAX_LINE,
         stdin=asyncio.subprocess.PIPE,
@@ -438,10 +480,19 @@ async def _feed(request, ordinary=False):
     )
     try:
         proc.stdin.write(line(request.model_dump()))
+        if attention:
+            proc.stdin.write(line(attention))
         await proc.stdin.drain()
         proc.stdin.close()
         while data := await proc.stdout.readline():
-            if data.startswith((b'{"event":"end",', b'{"event":"error",', b'{"event":"reference",')):
+            if data.startswith(
+                (
+                    b'{"event":"end",',
+                    b'{"event":"error",',
+                    b'{"event":"reference",',
+                    b'{"event":"attention",',
+                )
+            ):
                 await proc.wait()
                 yield data
                 return
@@ -475,7 +526,7 @@ async def stream(request):
     final = None
     async with aclosing(_feed(request)) as rows:
         async for data in rows:
-            if request.verify:
+            if request.verify or request.attention_layer is not None:
                 if data.startswith(b'{"event":"prompt",'):
                     prompt = json.loads(data)
                     ids = [t[0] for t in prompt["tokens"]]
@@ -488,13 +539,29 @@ async def stream(request):
                     final = json.loads(data)
                     break
             yield data
-    if final:
+    if final and request.attention_layer is not None:
+        yield line({"event": "status", "stage": "attention"})
+        evidence = dict(chosen=[v[0] for v in pairs], digest=pairs[-1][1], ids=ids, adapter=adapter)
+        result = None
+        async with aclosing(_feed(request, attention=evidence)) as rows:
+            async for data in rows:
+                result = json.loads(data)
+        if not result or result.get("event") != "attention":
+            result = dict(
+                event="attention",
+                layer=request.attention_layer,
+                available=False,
+                message=(result or {}).get("message", "No aligned attention weights were found"),
+            )
+        yield line(result)
+    if final and request.verify:
         yield line({"event": "status", "stage": "checking"})
         ordinary = {}
         async with aclosing(_feed(request, ordinary=True)) as rows:
             async for data in rows:
                 ordinary = json.loads(data)
         final["verification"] = compare(pairs, ordinary, ids, adapter, final["output"])
+    if final:
         yield line(final)
 
 

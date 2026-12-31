@@ -155,7 +155,7 @@ def build():
             core(root)
         backend_header(root)
         observer = '#define AXON_RETAIN\n#include "' + str(HERE / "observe.cpp") + '"\n'
-        files = ["observe.cpp", "schedule.inc", "runtime.cpp", "bridge.cpp"]
+        files = ["observe.cpp", "heads.inc", "schedule.inc", "runtime.cpp", "bridge.cpp"]
         inputs = [digest(HERE / name) for name in files]
         texts = {"context.cpp": context(root), "observer.cpp": observer + "// " + key(inputs) + "\n"}
         stamp = key([tag, texts])

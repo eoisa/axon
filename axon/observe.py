@@ -178,6 +178,8 @@ class Native:
             x = self.detail = np.empty((len(ids), self.streams, e.width), dtype=np.float32)
             if self.lib.ax_focus(e.handle, x.ctypes.data, x.size, self.focus):
                 raise ValueError("Unsupported full residual shape")
+        if getattr(self, "heads", None):
+            self.heads.begin(self, len(ids))
         if tail and hasattr(self.lib, "ax_tail"):
             self.lib.ax_tail.argtypes = [c.c_void_p]
             self.lib.ax_tail.restype = c.c_int
@@ -361,6 +363,8 @@ class Modules:
         self.vector = None
         with t.inference_mode():
             ids = self.ids if token is None else t.tensor([[token]], dtype=t.long, device=e.device)
+            if getattr(self, "heads", None):
+                self.heads.begin(self, ids.shape[1])
             out = e.network(input_ids=ids, cache=self.past, use_cache=True, logits_to_keep=1)
             self.past = out.cache
             scores = out.logits[0, -1].float().cpu().numpy()

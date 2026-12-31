@@ -102,6 +102,9 @@ export type Prompt = {
   device: string
   coordinate: number
   focus_layer?: number | null
+  heads?: boolean
+  attribute?: number
+  attention_layer?: number | null
   graph: boolean
   mode: string
   input_format?: string
@@ -121,6 +124,8 @@ export type Step = {
   next: Choice[]
   rows: Observation[][]
   vectors?: (string | null)[]
+  heads?: Observation[][]
+  head_sites?: ([number, 'projection_input' | 'attn_pregate' | 'kqv_out'] | null)[]
   scores_sha256?: string
 }
 export type Summary = {
@@ -146,8 +151,40 @@ export type Summary = {
   elapsed_ms: number
   scores_sha256?: string
 }
+export type Attention = { event: 'attention'; layer: number } & (
+  | { available: false; message: string }
+  | {
+      available: true
+      source: string
+      heads: number
+      keys: number
+      first: number
+      weights: string
+      token_match: boolean
+      scores_match: boolean
+      elapsed_ms: number
+    }
+)
+export type Attribution = { event: 'attribution'; step: number; method: 'delete_one' } & (
+  | { available: false; message: string }
+  | {
+      available: true
+      prefix: number
+      baseline: number
+      top: boolean
+      rows: [number, number, number, boolean][]
+      elapsed_ms: number
+    }
+)
 export type Event =
-  | { event: 'status'; stage: 'queued' | 'verifying' | 'loading' | 'checking' }
+  | Attention
+  | Attribution
+  | {
+      event: 'status'
+      stage: 'queued' | 'verifying' | 'loading' | 'checking' | 'attributing' | 'attention'
+      done?: number
+      total?: number
+    }
   | { event: 'error'; message: string }
   | Prompt
   | Step
@@ -156,6 +193,7 @@ export type Event =
 export type Recording = { schema: 1; redacted: boolean; view: Network; events: Event[] }
 export type Position = {
   vector?: Float32Array
+  heads?: Observation[]
   token: Token
   cells: Observation[]
   pass: Step
@@ -167,6 +205,9 @@ export type Session = {
   positions: Position[]
   graphs: Graph[]
   end?: Summary
+  attribution?: Attribution
+  attention?: Attention
+  weights?: Float32Array
   events: Event[]
   stage: string
   redacted: boolean
@@ -220,6 +261,8 @@ export function accept(s: Session, view: Network, event: Event) {
         verifying: 'Verifying adapter',
         loading: 'Loading checkpoint',
         checking: 'Checking ordinary generation',
+        attributing: 'Testing omissions · ' + event.done + ' / ' + event.total,
+        attention: 'Replaying attention',
       }[event.stage]
       break
     case 'prompt':
@@ -268,6 +311,8 @@ export function accept(s: Session, view: Network, event: Event) {
         (event.graph != null && !s.graphs[event.graph]) ||
         event.rows.length !== (prev ? 1 : prompt.tokens.length) ||
         (prompt.focus_layer != null && event.vectors?.length !== event.rows.length) ||
+        (prompt.heads &&
+          (event.heads?.length !== event.rows.length || event.head_sites?.length !== view.depth)) ||
         !event.next.length
       )
         throw Error('The trace skipped a step or lost its graph')
@@ -283,9 +328,28 @@ export function accept(s: Session, view: Network, event: Event) {
             s.peakFeature = Math.max(s.peakFeature, Math.abs(v[j + 1]))
           }
         }
+        const heads = event.heads?.[i]
+        if (
+          heads &&
+          (heads.length !== view.depth ||
+            heads.some((h, k) => {
+              if (h === null) return false
+              const site = event.head_sites?.[k]
+              return (
+                !site ||
+                !Number.isInteger(site[0]) ||
+                site[0] < 1 ||
+                !['projection_input', 'attn_pregate', 'kqv_out'].includes(site[1]) ||
+                h.length !== view.layers[k].heads ||
+                !h.every((x) => Number.isFinite(x) && x >= 0)
+              )
+            }))
+        )
+          throw Error('Invalid attention head geometry')
         const [id, piece] = prev ? prev.next[0] : prompt.tokens[i]
         s.positions.push({
           token: [id, piece],
+          heads,
           vector:
             prompt.focus_layer != null
               ? decodeVector(event.vectors?.[i], cells[prompt.focus_layer], prompt)
@@ -297,6 +361,81 @@ export function accept(s: Session, view: Network, event: Event) {
       }
       s.stage = 'Generating · ' + (event.step + 1) + ' / ' + prompt.limit
       s.steps.push(event)
+      break
+    }
+    case 'attribution': {
+      const e = event
+      if (!s.prompt || s.attribution || !Number.isInteger(e.step) || e.step < 0 || e.method !== 'delete_one')
+        throw Error('Unexpected attribution')
+      if (
+        e.available &&
+        (!s.steps[e.step] ||
+          !Number.isFinite(e.baseline) ||
+          e.baseline > 0 ||
+          e.prefix !== s.prompt.tokens.length + e.step ||
+          e.rows.length < 1 ||
+          e.rows.length > 32 ||
+          e.rows.some(
+            ([i, d, v, t], j) =>
+              !Number.isInteger(i) ||
+              i < 0 ||
+              i >= e.prefix ||
+              i !== e.rows[0][0] + j ||
+              !Number.isFinite(d) ||
+              !Number.isFinite(v) ||
+              v > 0 ||
+              Math.abs(e.baseline - v - d) > 1e-6 ||
+              typeof t !== 'boolean',
+          ))
+      )
+        throw Error('Invalid attribution measurements')
+      s.attribution = e
+      break
+    }
+    case 'attention': {
+      const e = event
+      if (
+        !s.prompt ||
+        s.attention ||
+        !Number.isInteger(e.layer) ||
+        e.layer !== s.prompt.attention_layer ||
+        !view.layers[e.layer]?.heads
+      )
+        throw Error('Unexpected attention block')
+      if (e.available) {
+        const { keys: n, heads: h, first: q } = e
+        const size = (n - q) * h * n
+        if (
+          n !== s.positions.length ||
+          h !== view.layers[e.layer].heads ||
+          !Number.isInteger(q) ||
+          q < 0 ||
+          q >= n ||
+          size > 2500000 ||
+          e.weights.length !== 4 * Math.ceil((size * 4) / 3)
+        )
+          throw Error('Unexpected attention matrix shape')
+        const b = atob(e.weights)
+        if (b.length !== size * 4) throw Error('Incomplete attention matrix')
+        const buffer = new Uint8Array(b.length)
+        for (let i = 0; i < b.length; i++) buffer[i] = b.charCodeAt(i)
+        const raw = new DataView(buffer.buffer)
+        const weights = new Float32Array(size)
+        for (let j = 0; j < size; j += n) {
+          let sum = 0
+          const pos = q + Math.floor(j / (n * h))
+          for (let k = 0; k < n; k++) {
+            const v = raw.getFloat32((j + k) * 4, true)
+            if (!Number.isFinite(v) || v < 0 || v > 1.001 || (k > pos && v > 1e-6))
+              throw Error('Invalid causal attention weight')
+            weights[j + k] = v
+            sum += v
+          }
+          if (Math.abs(sum - 1) > 0.01001) throw Error('Incomplete attention row')
+        }
+        s.weights = weights
+      }
+      s.attention = event
       break
     }
     case 'end':
@@ -338,6 +477,13 @@ export function scrub(s: Session, view: Network, redacted: boolean): Recording {
         focus_layer: redacted ? null : e.focus_layer,
         tokens: redacted ? e.tokens.map(() => [null, ''] as Token) : e.tokens,
       }
+    if (redacted && e.event === 'attention')
+      return {
+        event: 'attention',
+        layer: e.layer,
+        available: false,
+        message: 'Attention matrix omitted from redacted replay',
+      }
     if (redacted && e.event === 'step')
       return {
         ...e,
@@ -352,7 +498,7 @@ export function scrub(s: Session, view: Network, redacted: boolean): Recording {
   return { schema: 1, view: { ...view, id: 'offline' }, events, redacted }
 }
 
-export function tokenLabel([id, piece]: Token) {
+export function tokenLabel([id, piece]: Token | Choice) {
   if (id == null) return 'Hidden'
   if (!piece) return '#' + id
   return piece.replaceAll(' ', '·').replaceAll('\n', '↵').replaceAll('\t', '⇥')

@@ -128,7 +128,7 @@ def create_app():
     @app.get("/api/v1/info")
     def info():
         return {
-            "version": "0.5.0",
+            "version": "0.6.0",
             "system": catalog.system_info(),
             "presets": PRESETS,
             "balanced": BALANCED,

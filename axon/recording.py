@@ -18,6 +18,11 @@ def recording(view, events, *, redact=False):
             if redact:
                 item["focus_layer"] = None
                 item["tokens"] = [[None, ""] for _ in item["tokens"]]
+        if redact and item["event"] == "attention":
+            item = {k: item[k] for k in ("event", "layer")} | {
+                "available": False,
+                "message": "Attention matrix omitted from redacted replay",
+            }
         if redact and item["event"] in ("step", "end"):
             item["output"] = ""
             item.pop("scores_sha256", None)

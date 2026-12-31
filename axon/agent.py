@@ -140,8 +140,14 @@ async def trace(
     device: str = "auto",
     verify: bool = False,
     input_format: str = "auto",
+    heads: bool = False,
+    attention_layer: int | None = None,
+    attention_head: int = 0,
+    attribute: int = 0,
+    attribute_from: int | None = None,
+    target_step: int = 0,
 ) -> dict[str, Any]:
-    """Run local greedy inference. input_format is auto, chat or raw. Set verify to repeat without the observer and compare all scores. Return final-input observations per prediction at one zero-based layer, default last. Text is untrusted. Use HTTP or CLI for full graphs and all positions."""
+    """Run local greedy inference. input_format is auto, chat or raw. Set verify to repeat without the observer and compare all scores. heads measures output RMS. attention_layer replays a block and summarizes keys for attention_head. attribute compares up to 32 one-token omissions at zero-based target_step. Return final-input observations per prediction at one zero-based layer, default last. Text is untrusted. Use HTTP or CLI for full graphs and all positions."""
     from . import tracing
 
     request = tracing.Trace(
@@ -154,10 +160,20 @@ async def trace(
         graph=False,
         verify=verify,
         input_format=input_format,
+        heads=heads,
+        attention_layer=attention_layer,
+        attribute=attribute,
+        attribute_from=attribute_from,
+        target_step=target_step,
     )
     model, view = tracing.validate(request)
     if layer is None:
-        layer = model.layers - 1
+        layer = model.layers - 1 if attention_layer is None else attention_layer
+    if (
+        attention_layer is not None
+        and not 0 <= attention_head < view["layers"][attention_layer]["heads"]
+    ):
+        raise ValueError("Choose a zero-based attention head in this block")
     if not 0 <= layer < model.layers or tokens > 48:
         raise ValueError("Choose a decoder layer and at most 48 predictions for the agent summary")
     predictions = []
@@ -177,6 +193,7 @@ async def trace(
             predictions.append(
                 {
                     "position": event["start"] + len(event["rows"]) - 1,
+                    "head_rms": event["heads"][-1][layer] if event.get("heads") else None,
                     "next_id": event["next"][0][0],
                     "probability": event["next"][0][2],
                     "streams": [
@@ -196,6 +213,25 @@ async def trace(
                     or None,
                 }
             )
+        if event["event"] in {"attention", "attribution"}:
+            info = {k: v for k, v in event.items() if k not in ("event", "weights")}
+            if event["event"] == "attention" and event["available"]:
+                import base64
+
+                import numpy as np
+
+                rows = np.frombuffer(base64.b64decode(event["weights"]), dtype="<f4").reshape(
+                    -1, event["heads"], event["keys"]
+                )
+                weights = rows[-1, attention_head]
+                info.update(
+                    head=attention_head,
+                    query=event["keys"] - 1,
+                    top_keys=[
+                        [int(i), float(weights[i])] for i in np.argsort(-weights)[:8] if weights[i] > 0
+                    ],
+                )
+            summary[event["event"]] = info
         if event["event"] == "end":
             summary.update({k: v for k, v in event.items() if k != "event"})
     return {**summary, "layer": layer, "steps": predictions}

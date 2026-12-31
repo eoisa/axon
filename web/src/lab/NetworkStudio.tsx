@@ -1,6 +1,7 @@
 import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   ArrowDown,
+  ChartNoAxesCombined,
   AudioLines,
   Boxes,
   Eye,
@@ -15,6 +16,7 @@ import { Explorer, type ExplorerProps } from '../Explorer'
 import { api, errorText, type Model, type Job } from '../data'
 import { Loading } from '../common'
 import { ActiveNetwork, shareControls } from './agent'
+import { Signals } from './Signals'
 import { Activity } from './Activity'
 import { useChat } from './useChat'
 import { ChatPanel, ChatRibbon } from './Chat'
@@ -37,7 +39,7 @@ type Props = ExplorerProps & {
   recording?: Recording
 }
 type Mode = 'stylized' | 'architecture' | 'live' | 'chat'
-type Detail = 'activity' | 'execution' | 'tensors'
+type Detail = 'activity' | 'execution' | 'tensors' | 'signals'
 function historyReplace(mode: Mode) {
   if (location.hash.startsWith('#/studio') || !location.hash)
     window.history.replaceState(null, '', '#/studio' + (mode === 'stylized' ? '' : '/' + mode))
@@ -484,6 +486,17 @@ function Workspace({
                 </button>
                 <button
                   type="button"
+                  aria-pressed={detail === 'signals'}
+                  onClick={() => {
+                    if (c.trace.attention) inspect(c.trace.attention.layer)
+                    showPanel('signals', false)
+                  }}
+                >
+                  <ChartNoAxesCombined size={15} />
+                  Signals
+                </button>
+                <button
+                  type="button"
                   aria-pressed={detail === 'execution'}
                   onClick={() => showPanel('execution', false)}
                 >
@@ -522,6 +535,8 @@ function Workspace({
                 ? c.trace.stage
                 : 'Run a trace to inspect actual token positions and runtime operations.'}
             </p>
+          ) : detail === 'signals' ? (
+            <Signals {...{ c, view, layer, inspect, stream, setStream }} />
           ) : detail === 'activity' ? (
             <Activity
               capture={c}
