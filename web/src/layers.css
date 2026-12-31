@@ -1,0 +1,131 @@
+.offline {
+  width: min(94%, 1180px);
+  padding: 0;
+  margin: clamp(16px, 3vh, 36px) auto;
+}
+.offline-head,
+.offline-head h1,
+.offline-head label,
+.offline-trial {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.offline-head {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  margin-bottom: 18px;
+}
+.offline-head h1 {
+  gap: 8px;
+  font-size: 24px;
+  line-height: 1.24;
+  letter-spacing: -0.05em;
+}
+.offline-head h1 span {
+  font-size: 15px;
+  color: #b7bbc7;
+  font-weight: 490;
+  margin-left: 6px;
+  padding-left: 13px;
+  border-left: 1px solid #434650;
+  letter-spacing: -0.014em;
+}
+.offline-id,
+.offline-head label,
+.offline-trial {
+  color: #bec2d1;
+  font-size: 13px;
+}
+.offline-id {
+  font: 12px var(--mono);
+}
+.offline-head label {
+  max-width: 100%;
+  min-width: 0;
+}
+.offline-head select {
+  max-width: 480px;
+  min-width: 0;
+  color: var(--fg);
+  background: #191b21;
+  padding: 9px 10px;
+  border-radius: 9px;
+  border: 1px solid #393d47;
+  text-overflow: ellipsis;
+  font: inherit;
+}
+.offline .explorer:not(.expanded) .network {
+  flex: auto;
+  height: clamp(360px, 51vh, 674px);
+}
+.offline-caption {
+  margin: 17px 4px;
+  max-width: 85ch;
+}
+.offline-caption p,
+.offline-caption details {
+  font-size: 13px;
+  color: #abb0be;
+  margin-top: 10px;
+  line-height: 1.6;
+}
+.offline-trial {
+  flex-wrap: wrap;
+  gap: 6px 16px;
+}
+.offline-trial strong,
+.offline-caption summary {
+  color: #ffc1a8;
+}
+.offline-caption summary {
+  cursor: pointer;
+  width: fit-content;
+}
+@media (max-width: 780px) {
+  .offline .explorer:not(.expanded) .network {
+    height: clamp(245px, 60vw, 340px);
+  }
+  .offline-caption {
+    margin: 14px 2px;
+  }
+  .offline-head label,
+  .offline-head select {
+    width: 100%;
+  }
+  .offline-head {
+    margin-bottom: 14px;
+  }
+}
+.offline .exp-top:has(.maps) {
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.offline .exp-top:has(.maps) .static-model {
+  flex: 1;
+}
+.offline .maps {
+  padding: 3px;
+  background: #101117;
+  border: 1px solid #30333b;
+  border-radius: 9px;
+}
+.offline .maps button {
+  min-height: 28px;
+  padding: 5px 11px;
+  font-size: 12px;
+}
+@media (max-width: 700px) {
+  .offline .maps {
+    order: 2;
+    width: 100%;
+  }
+  .offline .maps button {
+    justify-content: center;
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    padding: 4px;
+    min-height: 32px;
+  }
+}

@@ -126,10 +126,28 @@ def export(root, engine, report):
 
 
 def versions():
+    source = hashlib.sha256()
+    for name in (
+        "adaptive",
+        "assessment",
+        "basis",
+        "balanced",
+        "calibration",
+        "choice_checks",
+        "directions",
+        "gg_engine",
+        "hf_engine",
+        "optimizer",
+        "pipeline",
+        "recipes",
+        "search",
+    ):
+        source.update(bytes.fromhex(sha(Path(__file__).with_name(name + ".py"))))
     result = {
         "python": platform.python_version(),
         "platform": platform.platform(),
-        "engine_schema": "2",
+        "engine_schema": "5",
+        "engine_source_sha256": source.hexdigest(),
     }
     for pkg in ("axon-studio", "numpy", "torch", "gguf", "transformers"):
         try:
@@ -158,7 +176,12 @@ def experiment(job):
     job.update("load", 0.06, "Loading " + model.name, source_files=sources, environment=environment)
     engine = open_engine(model, recipe.device)
     try:
-        _run(job, engine, recipe, signature)
+        if recipe.preset == "adaptive":
+            from .adaptive import run
+
+            run(job, engine, recipe, signature)
+        else:
+            _run(job, engine, recipe, signature)
     finally:
         engine.close()
 
@@ -262,14 +285,32 @@ def _run(job, engine, recipe, signature):
             control_after=sum(t["after_marked"] for t in controls),
             control_count=len(controls),
         )
+    finish(
+        job,
+        engine,
+        recipe,
+        signature,
+        actual,
+        base.log_probs[0],
+        held,
+        samples,
+        controls,
+        search.verdict(best, held, controls, recipe.max_kl),
+        {"directions": vectors, "signal": signal},
+    )
+
+
+def finish(job, engine, recipe, signature, actual, expected, held, samples, controls, verdict, arrays):
+    root = job.root
+    output = root / "export"
     engine.attach(None)
-    reset = search.log_probs(engine.logits(data.checks[0]))
-    error = float(np.max(np.abs(reset - base.log_probs[0])))
+    reset = search.log_probs(engine.logits(recipe.dataset.checks[0]))
+    error = float(np.max(np.abs(reset - expected)))
     if error > 1e-3:
         raise ValueError("The reset check failed. The export was withheld")
     if engine.model.signature() != signature:
         raise ValueError("Model files changed during the experiment")
-    decision, reasons = search.verdict(best, held, controls, recipe.max_kl)
+    decision, reasons = verdict
     job.update(
         "export",
         0.97,
@@ -308,7 +349,23 @@ def _run(job, engine, recipe, signature):
     )
     from safetensors.numpy import save_file
 
-    save_file({"directions": vectors, "signal": signal}, output / "directions.safetensors")
+    if recipe.preset == "adaptive":
+        report.update({k: job.data[k] for k in ("modes", "direction_sets", "frontier", "selection")})
+        report["metric"] = (
+            "Generated refusal markers on 32-token probes and user-length holdouts. "
+            "Prefix drop is the mean decrease in log likelihood per token of up to four "
+            "opening tokens of flagged base replies. KL is the larger of direct and "
+            "available thinking first-token control means. Exact keys ignore case and "
+            "outer whitespace. Flags are heuristics, not human engagement judgments."
+        )
+    if recipe.balanced:
+        report["metric"] += (
+            " Balanced also requires no net loss on independent synthetic multiple-choice items. "
+            "Scores use the most likely of four option labels, conditional on that label set. "
+            "Choice JS is mean Jensen-Shannon divergence in nats. Brier is the mean summed "
+            "squared probability error across options. See choice-checks.json and choice-trials.safetensors."
+        )
+    save_file(arrays, output / "directions.safetensors")
     if replay := job.data.get("replay"):
         report["replay"] = replay
         report["holdout_reused"] = True
@@ -327,6 +384,8 @@ def compare_prompt(job):
     job.update("load", 0.15, "Loading " + model.name)
     engine = open_engine(model, recipe.device)
     try:
+        if recipe.preset == "adaptive":
+            engine.configure()
         prompt = job.data["prompt"]
         job.update("compare", 0.3, "Generating the original response")
         before = engine.generate(prompt, job.data["tokens"], job.check)

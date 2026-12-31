@@ -30,6 +30,7 @@ GGUF_ARCH = {
     "mistral3",
     "gemma2",
     "gemma3",
+    "gemma4",
     "phi3",
 }
 HF_ARCH = {"llama", "qwen2", "qwen3", "mistral", "gemma", "gemma2", "phi3"}
@@ -286,6 +287,15 @@ def _inspect(file: Path):
             quant = custom[1]
         if arch not in GGUF_ARCH:
             reason = f"GGUF architecture {arch} is not supported for editing"
+        elif arch == "gemma4" and (
+            meta.get("gemma4.expert_count", 0)
+            or not meta.get("tokenizer.ggml.add_bos_token", True)
+            or not all(
+                token in meta.get("tokenizer.chat_template", "")
+                for token in ("<|turn>", "<turn|>", "<|channel>", "<channel|>")
+            )
+        ):
+            reason = "Choose a dense Gemma 4 instruct GGUF with the standard text template"
         elif not any(
             name.endswith((".ffn_down.weight", ".ffn_down_exps.weight")) for name in all_names
         ):

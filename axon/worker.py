@@ -1,5 +1,5 @@
+import signal
 import sys
-import time
 import traceback
 from contextlib import ExitStack
 
@@ -26,6 +26,25 @@ def execute(job):
         compare_prompt(job)
 
 
+def wait_for_compute(job, locks):
+    """Join the OS lock queue instead of racing other workers between polls."""
+
+    # This runs only in the worker subprocess on POSIX. While flock blocks,
+    # check for cancellation at the same cadence as the original polling loop.
+    def check_request(*_):
+        job.check()
+
+    job.check()
+    previous = signal.signal(signal.SIGALRM, check_request)
+    try:
+        signal.setitimer(signal.ITIMER_REAL, 0.25, 0.25)
+        locks.enter_context(jobs.lock(paths.HOME / "compute.lock"))
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
+    job.check()
+
+
 def run(run_id):
     root = jobs.directory(run_id)
     with jobs.lock(root / "lease"):
@@ -34,14 +53,7 @@ def run(run_id):
             return
         try:
             with ExitStack() as locks:
-                while True:
-                    job.check()
-                    try:
-                        locks.enter_context(jobs.lock(paths.HOME / "compute.lock", False))
-                    except BlockingIOError:
-                        time.sleep(0.25)
-                    else:
-                        break
+                wait_for_compute(job, locks)
                 job.data.update(status="running", started=jobs.now())
                 job.update("start", 0.01, "Starting local worker")
                 execute(job)

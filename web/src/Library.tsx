@@ -538,8 +538,15 @@ export function About({ info, close }: { info: Info; close: () => void }) {
           on unrelated prompts, then compares responses on fresh examples.
         </p>
         <p className="muted">
-          Each ring in the schematic represents a layer. The dots illustrate connectivity. The signal chart in
-          a finished run uses measured activations.
+          Each ring represents one transformer block. Choose <strong>Layers</strong> to separate every ring
+          and inspect a block by number. The final block is reserved for output. Width is the size of the
+          hidden representation. Nodes and links are illustrative. The signal chart uses measurements from
+          each run.
+        </p>
+        <p className="muted">
+          Drag to orbit, Shift-drag to pan and scroll or pinch to zoom. Click the percentage to fit the view.
+          With the network in focus, use the arrows to inspect, WASD to orbit, Q and E to roll, and 0 to
+          reset.
         </p>
         <p className="muted">
           Prompts, outputs and adapters stay in the local workspace. A Hugging Face import contacts the public

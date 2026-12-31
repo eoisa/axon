@@ -20,8 +20,10 @@ struct State {
     llama_adapter_lora *adapter = nullptr;
     const llama_vocab *vocab = nullptr;
     float *activations = nullptr;
+    float *attention = nullptr;
     int width = 0, depth = 0, next = 0;
-    bool use_ffn = false;
+    int site = 0;
+    std::vector<uint8_t> seen;
     ~State() {
         if (batch) llama_batch_ext_free(batch);
         if (ctx) llama_free(ctx);
@@ -34,13 +36,41 @@ bool capture(ggml_tensor *t, bool ask, void *data) {
     if (!s->activations) return false;
     int layer = -1;
     char extra;
-    if (std::sscanf(t->name, s->use_ffn ? "ffn_out-%d%c" : "l_out-%d%c", &layer, &extra) != 1
-        || layer < 0 || layer >= s->depth || t->ne[0] != s->width || t->ne[1] < 1
-        || t->ne[2] != 1 || t->ne[3] != 1 || t->type != GGML_TYPE_F32
-        || t->nb[0] != sizeof(float)) return false;
+    static const char *names[] = {"l_out-%d%c", "ffn_out-%d%c", "hc_mixed-%d%c",
+                                  "hc_mixed-%d%c", "l_last-%d%c"};
+    if (std::sscanf(t->name, names[s->site], &layer, &extra) != 1 ||
+        layer < 0 || layer >= s->depth || t->ne[0] != s->width || t->ne[1] < 1 ||
+        t->ne[2] < 1 || t->ne[3] != 1 || (s->site != 4 && t->ne[2] != 1) ||
+        (t->type != GGML_TYPE_F32 && t->type != GGML_TYPE_BF16 && t->type != GGML_TYPE_F16) ||
+        t->nb[0] != ggml_type_size(t->type)) return false;
+    // Two learned mixers per block. The second feeds its FFN. The first in
+    // the following block reads the completed attention + FFN residual.
+    if (s->site == 3 && (layer == 0 || s->seen[layer])) return false;
     if (!ask) {
-        ggml_backend_tensor_get(t, s->activations + layer * s->width,
-                                (t->ne[1] - 1) * t->nb[1], sizeof(float) * s->width);
+        auto *dst_base = s->attention && !s->seen[layer] ? s->attention : s->activations;
+        s->seen[layer] = 1;
+        int target = s->site == 3 ? layer - 1 : layer;
+        float *dst = dst_base + size_t(target) * s->width;
+        int axis = s->site == 4 ? 2 : 1;
+        size_t off = (t->ne[axis] - 1) * t->nb[axis];
+        int streams = s->site == 4 ? int(t->ne[1]) : 1;
+        if (streams == 1 && t->type == GGML_TYPE_F32) {
+            ggml_backend_tensor_get(t, dst, off, sizeof(float) * s->width);
+        } else {
+            std::vector<float> tmp(s->width);
+            std::vector<uint16_t> half(s->width);
+            std::fill_n(dst, s->width, 0.f);
+            for (int i = 0; i < streams; ++i) {
+                if (t->type == GGML_TYPE_F32)
+                    ggml_backend_tensor_get(t, tmp.data(), off, sizeof(float) * s->width);
+                else {
+                    ggml_backend_tensor_get(t, half.data(), off, sizeof(uint16_t) * s->width);
+                    ggml_get_type_traits(t->type)->to_float(half.data(), tmp.data(), s->width);
+                }
+                for (int j = 0; j < s->width; ++j) dst[j] += tmp[j] / streams;
+                off += t->nb[1];
+            }
+        }
     }
     return true;
 }
@@ -66,7 +96,8 @@ State *ax_open(const char *path, int gpu, int ffn, int *dims) {
         s->depth = llama_model_n_layer(s->model);
         s->width = llama_model_n_embd(s->model);
         s->vocab = llama_model_get_vocab(s->model);
-        s->use_ffn = ffn;
+        s->site = ffn ? 1 : 0;
+        s->seen.resize(s->depth);
         auto cp = llama_context_default_params();
         cp.n_ctx = std::min(2048, llama_model_n_ctx_train(s->model));
         cp.n_batch = cp.n_ubatch = 512;
@@ -86,6 +117,11 @@ State *ax_open(const char *path, int gpu, int ffn, int *dims) {
 }
 
 void ax_close(State *s) { delete s; }
+int ax_site(State *s, int site) {
+    if (site < 0 || site > 4) return -1;
+    s->site = site;
+    return 0;
+}
 
 int ax_prompt(State *s, const char *input, char *out, int size) {
     auto tmpl = llama_model_chat_template(s->model, nullptr);
@@ -117,6 +153,7 @@ int ax_forward(State *s, const int *ids, int count, float *logits, float *hidden
         llama_batch_ext_set_output_logits(s->batch, pos, i == count - 1);
     }
     s->activations = hidden;
+    if (hidden) std::fill(s->seen.begin(), s->seen.end(), 0);
     int status = llama_process(s->ctx, LLAMA_PROCESS_TYPE_DECODE, s->batch);
     llama_synchronize(s->ctx);
     s->activations = nullptr;
@@ -125,6 +162,19 @@ int ax_forward(State *s, const int *ids, int count, float *logits, float *hidden
     if (!last) return -4;
     std::memcpy(logits, last, llama_vocab_n_tokens(s->vocab) * sizeof(float));
     return 0;
+}
+
+// Two separate, caller-owned [layers, width] buffers. The first and second
+// learned hc_mixed nodes feed attention and the feed-forward block respectively.
+int ax_pair(State *s, const int *ids, int count, float *logits, float *attn, float *ffn) {
+    if (!attn || !ffn || attn == ffn) return -6;
+    const int old_site = s->site;
+    s->site = 2;
+    s->attention = attn;
+    const int result = ax_forward(s, ids, count, logits, ffn, 1);
+    s->attention = nullptr;
+    s->site = old_site;
+    return result;
 }
 
 int ax_attach(State *s, const char *path, float scale) {
@@ -140,9 +190,10 @@ int ax_attach(State *s, const char *path, float scale) {
 }
 
 // Calculate d^T W for each expert. Only one dequantized row per thread is retained.
-int ax_rows(const unsigned char *base, size_t bytes, int type, int cols, int rows, int experts,
-            const float *d, float *out) {
-    if (type < 0 || type >= GGML_TYPE_COUNT || cols <= 0 || rows <= 0 || experts <= 0) return -1;
+int ax_rows_k(const unsigned char *base, size_t bytes, int type, int cols, int rows, int experts,
+            int rank, const float *d, float *out) {
+    if (type < 0 || type >= GGML_TYPE_COUNT || cols <= 0 || rows <= 0 || experts <= 0 ||
+        rank < 1 || rank > 16) return -1;
     auto *traits = ggml_get_type_traits(static_cast<ggml_type>(type));
     if (!traits || (!traits->to_float && type != GGML_TYPE_F32) ||
         traits->blck_size < 1 || cols % traits->blck_size) return -2;
@@ -152,13 +203,17 @@ int ax_rows(const unsigned char *base, size_t bytes, int type, int cols, int row
     auto worker = [&] {
         std::vector<float> scratch(cols);
         for (int e = next++; e < experts; e = next++) {
-            float *dest = out + size_t(e)*cols;
-            std::fill(dest, dest + cols, 0.f);
+            float *dest = out + size_t(e)*rank*cols;
+            std::fill_n(dest, size_t(rank)*cols, 0.f);
             for (int r = 0; r < rows; ++r) {
                 auto src = base + (size_t(e)*rows + r)*stride;
                 if (type == GGML_TYPE_F32) std::memcpy(scratch.data(), src, stride);
                 else traits->to_float(src, scratch.data(), cols);
-                for (int j = 0; j < cols; ++j) dest[j] += d[r] * scratch[j];
+                for (int k = 0; k < rank; ++k) {
+                    float *row = dest + size_t(k)*cols;
+                    const float scale = d[size_t(k)*rows + r];
+                    for (int j = 0; j < cols; ++j) row[j] += scale * scratch[j];
+                }
             }
         }
     };
@@ -167,5 +222,10 @@ int ax_rows(const unsigned char *base, size_t bytes, int type, int cols, int row
     worker();
     for (auto &t : pool) t.join();
     return 0;
+}
+
+int ax_rows(const unsigned char *base, size_t bytes, int type, int cols, int rows, int experts,
+            const float *d, float *out) {
+    return ax_rows_k(base, bytes, type, cols, rows, experts, 1, d, out);
 }
 }

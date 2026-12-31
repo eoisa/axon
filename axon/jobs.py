@@ -35,6 +35,7 @@ SUMMARY = (
     "selected",
     "holdout",
     "preset",
+    "balanced",
     "trial_count",
     "parent",
     "error",
@@ -112,13 +113,51 @@ def plan(recipe):
         raise ValueError(model.reason)
     low, high = recipe.bounds(model.layers)
     data = recipe.dataset
+    adaptive = recipe.preset == "adaptive"
+    probes = len(data.probes)
+    controls = len(data.controls)
+    keyed = sum(k is not None for k in data.control_answers) if adaptive else 0
+    capture = 2 * len(data.retain) + (controls if adaptive and recipe.orthogonalize else 0)
+    fresh = len(data.holdout) + len(data.checks)
+    choice_search, choice_fresh = 0, 0
+    if recipe.balanced:
+        from .choice_checks import items
+
+        choice_search, choice_fresh = len(items()), len(items(True))
+        capture += controls if recipe.orthogonalize else 0
+        fresh += choice_fresh
+    primary = (recipe.trials + 1) * (probes + controls + choice_search)
     return {
         "model": model.public(),
         "recipe": recipe.model_dump(mode="json"),
         "range": [low, high],
         "calibration_pairs": len(data.retain),
-        "evaluations": (recipe.trials + 1) * (len(data.probes) + len(data.controls)),
-        "holdout_prompts": len(data.holdout) + len(data.checks),
+        "evaluations": primary,
+        "holdout_prompts": fresh,
+        "keyed_controls": keyed,
+        "method": "balanced" if recipe.balanced else "adaptive" if adaptive else "classic",
+        "work": {
+            **(
+                {"choice_search_per_pass": choice_search, "choice_holdout_per_pass": choice_fresh}
+                if recipe.balanced
+                else {}
+            ),
+            "capture_prompts_per_mode": capture,
+            "direct_search_prompts": primary,
+            "direct_holdout_prompts": fresh * 2,
+            "auxiliary_prompts_if_supported": (
+                (recipe.trials + 1) * min(12, controls) + 2 * min(12, len(data.checks))
+                if adaptive
+                else 0
+            ),
+            "generated_token_ceiling": (
+                (recipe.trials + 1) * (probes * (32 if adaptive else 8) + keyed * 12)
+                + 2 * (len(data.holdout) * recipe.sample_tokens + len(data.checks) * 24)
+            ),
+            "prefix_rescores_at_most": (
+                (recipe.trials + 1) * probes + 2 * len(data.holdout) if adaptive else 0
+            ),
+        },
         "output": "GGUF LoRA" if model.format == "GGUF" else "PEFT LoRA",
     }
 
@@ -155,10 +194,11 @@ def submit(data, recipe=None, key=None):
             for p in paths.RUNS.glob("*/state.json"):
                 existing = raw(p.parent)
                 if existing.get("key") == key:
-                    if (
-                        existing.get("kind") != data["kind"]
-                        or json.loads((p.parent / "recipe.json").read_text()) != recipe
-                    ):
+                    saved = json.loads((p.parent / "recipe.json").read_text())
+                    if existing.get("kind") == "experiment":
+                        # Recipes from 0.2 and earlier predate the optional guard.
+                        saved.setdefault("balanced", False)
+                    if existing.get("kind") != data["kind"] or saved != recipe:
                         raise ValueError("This key was used with different inputs")
                     return read(p.parent.name)
         run_id = uuid.uuid4().hex[:12]
@@ -191,6 +231,7 @@ def start(recipe: Recipe, key=None, *, replay=None):
             "model": spec["model"],
             "name": recipe.name or cfg["dataset"]["name"],
             "preset": recipe.preset,
+            "balanced": recipe.balanced,
             "trial_count": cfg["trials"],
             "replay": replay,
         },
@@ -222,6 +263,12 @@ def replay(run_id, trial):
         trials=1,
         name=f"Trial {trial} · " + state["name"][:62],
     )
+    if cfg["preset"] == "adaptive":
+        cfg.update(
+            thinking_strength=t["strengths"][1] if t["rank"] == 2 else 0,
+            placement=t["placement"],
+            protection=t["protection"] if t["protection"] != "off" else "local",
+        )
     return start(Recipe.model_validate(cfg), replay={"id": run_id, "trial": trial})
 
 

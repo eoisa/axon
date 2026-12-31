@@ -1,8 +1,27 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { Check, Expand, Move3d, Pause, Play, Plus, RotateCcw, Shrink, Layers3 } from 'lucide-react'
+import {
+  Box,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  CircleDot,
+  Expand,
+  Minus,
+  Move3d,
+  Pause,
+  Play,
+  Plus,
+  RotateCcw,
+  Rotate3d,
+  Shrink,
+  Layers3,
+  X,
+} from 'lucide-react'
 import { displayRange, GB, type Model, type Range } from './data'
 import { IconButton, ModelIcon, Drop } from './common'
-import { animate, paint } from './neural'
+import { cameraFor, clamp, zoomAt, type View } from './neural'
+import { Viewport } from './Viewport'
+import './network.css'
 
 export function ModelSelect({
   model,
@@ -27,6 +46,14 @@ export function ModelSelect({
           <b>·</b>
           {GB(m.bytes)}
         </small>
+        {models?.some((other) => other.id !== m.id && other.name === m.name) && (
+          <span className="source-caption" title={m.source}>
+            {m.source}
+            {models.some(
+              (other) => other.id !== m.id && other.name === m.name && other.source === m.source,
+            ) && ' · ' + m.id}
+          </span>
+        )}
       </span>
     </>
   )
@@ -67,99 +94,163 @@ export function ModelSelect({
 }
 
 type Props = {
-  model: Model
+  model: Pick<Model, 'id' | 'name' | 'width' | 'layers'>
+  initialView?: View
+  comparison?: { label: string; layers: number[]; shared: number; source: string }
   range: Range
   change?: (r: Range) => void
   signal?: number[]
+  gains?: number[]
+  taper?: number[][][] | null
+  edited?: number[] | null
   live?: boolean
   children: ReactNode
 }
-export function Explorer({ model, range, change, signal, live = false, children }: Props) {
+export function Explorer(props: Props) {
+  return <LayerExplorer key={props.model.id + '/' + props.model.layers} {...props} />
+}
+const views = [
+  ['orbit', 'Orbit', Box, 'Orbit the network in perspective'],
+  ['layers', 'Layers', Layers3, 'Separate every layer and show the numbered index'],
+  ['axial', 'Axial', CircleDot, 'Look through the network along the layer axis'],
+] as const
+
+function LayerExplorer({
+  model,
+  range,
+  change,
+  signal,
+  gains,
+  taper,
+  edited,
+  comparison,
+  live = false,
+  children,
+  initialView = 'orbit',
+}: Props) {
   const [low, high] = range,
     n = model.layers
-  const main = useRef<HTMLCanvasElement>(null),
-    motion = useRef<HTMLCanvasElement>(null)
-  const projected = useRef<number[]>([])
-  const [focus, setFocus] = useState(-1),
-    [expanded, setExpanded] = useState(false)
+  const [spin, setSpin] = useState(false)
+  const [pose, setPose] = useState(() => cameraFor(initialView, n))
+  const [hover, setHover] = useState(-1),
+    [pinned, setPinned] = useState(-1)
+  const focus = hover >= 0 ? hover : pinned
+  const [expanded, setExpanded] = useState(false)
   const [paused, setPaused] = useState(() => matchMedia('(prefers-reduced-motion: reduce)').matches)
-  const [angle, angleSet] = useState(0.27),
-    [tilt, tiltSet] = useState(-0.11)
-  const [dims, setDims] = useState({ w: 0, h: 0 })
-  const drag = useRef<{ x: number; y: number; angle: number; tilt: number } | null>(null)
-  const track = useRef<HTMLDivElement>(null),
-    handle = useRef<'min' | 'max' | null>(null)
-  const container = useRef<HTMLDivElement>(null)
+  const track = useRef<HTMLDivElement>(null)
+  const [columns, setColumns] = useState(n)
+  const [cursor, setCursor] = useState(0)
   useLayoutEffect(() => {
-    const observer = new ResizeObserver(([entry]) =>
-      setDims({ w: entry.contentRect.width, h: entry.contentRect.height }),
-    )
-    observer.observe(main.current!)
+    if (pose.kind !== 'layers') return
+    const resize = () => {
+      const w = track.current!.clientWidth
+      const touch = matchMedia('(pointer:coarse)').matches || w < 480
+      // Prefer one number aligned under each bar. Otherwise balance the rows.
+      const fit = Math.max(1, Math.floor((w + 3) / (touch ? 37 : n > 99 ? 36 : 28)))
+      setColumns(Math.ceil(n / Math.ceil(n / fit)))
+    }
+    const observer = new ResizeObserver(resize)
+    observer.observe(track.current!)
+    resize()
     return () => observer.disconnect()
-  }, [])
+  }, [n, pose.kind])
+  const handle = useRef<'min' | 'max' | null>(null)
+  const container = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (!expanded) return
+    const panel = container.current!
+    const root = panel.getRootNode() as Document | ShadowRoot
+    const restore = root.activeElement instanceof HTMLElement ? root.activeElement : null
+    const prev = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
     function key(e: KeyboardEvent) {
-      if (e.key === 'Escape') setExpanded(false)
+      if (e.key === 'Escape' && !panel.querySelector('[aria-expanded="true"]')) setExpanded(false)
+      if (e.key === 'Tab') {
+        const all = Array.from(
+          panel.querySelectorAll<HTMLElement>('button:not(:disabled),[tabindex="0"]'),
+        ).filter((el) => el.offsetWidth > 0 && el.tabIndex >= 0)
+        if (!all.length) return
+        const first = all[0],
+          last = all[all.length - 1]
+        if (e.shiftKey && root.activeElement === first) {
+          e.preventDefault()
+          last.focus()
+        } else if (!e.shiftKey && root.activeElement === last) {
+          e.preventDefault()
+          first.focus()
+        }
+      }
     }
     window.addEventListener('keydown', key)
-    const previous = document.body.style.overflow
-    document.body.style.overflow = 'hidden'
     return () => {
       window.removeEventListener('keydown', key)
-      document.body.style.overflow = previous
+      document.body.style.overflow = prev
+      restore?.focus({ preventScroll: true })
     }
   }, [expanded])
-  useLayoutEffect(() => {
-    const { w, h } = dims
-    if (!w || !h) return
-    const ratio = Math.min(2, window.devicePixelRatio || 1)
-    function prep(canvas: HTMLCanvasElement) {
-      canvas.width = Math.round(w * ratio)
-      canvas.height = Math.round(h * ratio)
-      const ctx = canvas.getContext('2d')!
-      ctx.scale(ratio, ratio)
-      return ctx
-    }
-    const ctx = prep(main.current!),
-      anim = prep(motion.current!)
-    const snapshot = paint(ctx, w, h, { layers: n, low, high, focus, angle, tilt, signal, live })
-    projected.current = snapshot.projected
-    if (paused) return
-    let frame = 0,
-      last = 0
-    function loop(t: number) {
-      if (t - last > 40 && !document.hidden) {
-        animate(anim, w, h, t * (live ? 2.1 : 1), snapshot.pulses)
-        last = t
-      }
-      frame = requestAnimationFrame(loop)
-    }
-    frame = requestAnimationFrame(loop)
-    return () => cancelAnimationFrame(frame)
-  }, [dims, n, low, high, focus, angle, tilt, paused, signal, live])
-  const nearest = (x: number) => {
-    const a = projected.current
-    if (!a.length || x < a[0] - 18 || x > a[a.length - 1] + 18) return -1
-    return Math.max(0, Math.min(n - 1, Math.round(((x - a[0]) / (a[n - 1] - a[0])) * (n - 1))))
-  }
+
   const position = (clientX: number) => {
     const box = track.current!.getBoundingClientRect()
-    return Math.max(0, Math.min(n - 2, Math.floor(((clientX - box.left) / box.width) * n)))
+    return clamp(Math.floor(((clientX - box.left) / box.width) * n), 0, n - 1)
   }
   function adjust(which: 'min' | 'max', value: number) {
-    const val = Math.max(0, Math.min(n - 2, value))
+    const val = clamp(value, 0, n - 2)
     change?.(which === 'min' ? [Math.min(val, high), high] : [low, Math.max(val, low)])
   }
-  const reset = () => {
-    angleSet(0.27)
-    tiltSet(-0.11)
-    setFocus(-1)
+  const inspect = (i: number) => {
+    setSpin(false)
+    setHover(-1)
+    setPinned(i)
+    if (i >= 0) setCursor(i)
   }
-  const steps = Math.min(6, Math.floor(n / 3))
+  const choose = (kind: View) => {
+    setSpin(false)
+    setPose(cameraFor(kind, n))
+    setHover(-1)
+  }
+  const reset = () => {
+    choose(pose.kind)
+    setPinned(-1)
+  }
+  const steps = Math.max(1, Math.min(6, Math.floor(n / 3)))
   const maxSignal = signal ? Math.max(0.000001, ...signal) : 1
+  const status = (i: number) =>
+    i === n - 1
+      ? 'Reserved'
+      : i < low || i > high
+        ? 'Outside range'
+        : edited && !edited.includes(i)
+          ? 'Skipped'
+          : 'Selected'
+  const strength = (i: number) => {
+    if (!gains || status(i) !== 'Selected') return ''
+    // Taper can differ between writer stages and orthogonal directions.
+    const perStage = taper?.[i] ?? [gains.map(() => 1)]
+    return gains
+      .map((g, k) => {
+        const values = perStage.map((row) => g * row[k])
+        const a = Math.min(...values).toFixed(3)
+        const b = Math.max(...values).toFixed(3)
+        return (a === b ? a : a + '–' + b) + '×'
+      })
+      .join(' / ')
+  }
+  const description = (i: number) =>
+    'Layer ' +
+    i +
+    ' · ' +
+    status(i) +
+    (signal?.[i] != null && i !== n - 1 ? ' · Signal ' + signal[i].toFixed(3) : '') +
+    (strength(i) ? ' · Strength ' + strength(i) : '') +
+    (comparison ? ' · ' + comparison.label + (comparison.layers.includes(i) ? ' edited' : ' unchanged') : '')
   return (
-    <div ref={container} className={'panel explorer' + (expanded ? ' expanded' : '')}>
+    <div
+      ref={container}
+      className={'panel explorer' + (expanded ? ' expanded' : '')}
+      role={expanded ? 'dialog' : undefined}
+      aria-modal={expanded || undefined}
+      aria-label={expanded ? '3D layer explorer' : undefined}
+    >
       <div className="exp-top">
         {children}
         <div className="row view-tools">
@@ -180,68 +271,125 @@ export function Explorer({ model, range, change, signal, live = false, children 
           </IconButton>
         </div>
       </div>
-      <div
-        className="network"
-        onPointerDown={(e) => {
-          drag.current = { x: e.clientX, y: e.clientY, angle, tilt }
-          e.currentTarget.setPointerCapture(e.pointerId)
-          setFocus(-1)
-        }}
-        onPointerMove={(e) => {
-          const d = drag.current
-          if (!d) {
-            setFocus(nearest(e.clientX - e.currentTarget.getBoundingClientRect().left))
-            return
-          }
-          angleSet(Math.max(-0.8, Math.min(0.95, d.angle + (e.clientX - d.x) / 220)))
-          tiltSet(Math.max(-0.46, Math.min(0.46, d.tilt + (e.clientY - d.y) / 210)))
-        }}
-        onPointerUp={(e) => {
-          drag.current = null
-          e.currentTarget.releasePointerCapture(e.pointerId)
-        }}
-        onPointerLeave={() => setFocus(-1)}
-        onPointerCancel={() => {
-          drag.current = null
-          setFocus(-1)
-        }}
-        onDoubleClick={reset}
-      >
-        <canvas
-          ref={main}
-          role="img"
-          aria-label={
-            model.name + ', schematic of ' + n + ' layers. Selected layers ' + low + ' through ' + high + '.'
-          }
-        />
-        <canvas ref={motion} aria-hidden="true" />
-        <span className="view-hint">
-          <Move3d size={14} /> Drag to rotate
-        </span>
-        <span className="view-label">
-          {model.layers} layers <b>·</b> {model.width.toLocaleString('en')} hidden
-        </span>
-        {focus >= 0 && (
-          <div
-            className="layer-float"
-            style={{ left: Math.max(58, Math.min(dims.w - 58, projected.current[focus])) }}
-          >
-            L{focus} ·{' '}
-            {focus === n - 1
-              ? 'Reserved'
-              : signal?.[focus] !== undefined
-                ? 'Signal ' + signal[focus].toFixed(3)
-                : focus >= low && focus <= high
-                  ? 'Selected'
-                  : 'Outside'}
+      <div className="network">
+        <div className="net-tools">
+          <div className="camera-tabs" role="group" aria-label="3D camera">
+            {views.map(([key, label, Icon, hint]) => (
+              <button
+                type="button"
+                key={key}
+                aria-pressed={pose.kind === key}
+                title={hint}
+                onClick={() => choose(key)}
+              >
+                <Icon size={14} />
+                {label}
+              </button>
+            ))}
           </div>
-        )}
+          <button
+            type="button"
+            className="spin-control"
+            title={spin ? 'Stop automatic rotation' : 'Rotate the network continuously'}
+            aria-label="Spin network"
+            aria-pressed={spin}
+            onClick={() => {
+              setHover(-1)
+              setSpin(!spin)
+            }}
+          >
+            {spin ? <Pause size={14} /> : <Rotate3d size={15} />}
+            <span>Spin</span>
+          </button>
+          <div className="net-zoom" role="group" aria-label="Network zoom">
+            <IconButton
+              title="Zoom out"
+              disabled={pose.scale <= 0.42}
+              onClick={() => setPose((c) => zoomAt(c, 1 / 1.2))}
+            >
+              <Minus size={14} />
+            </IconButton>
+            <button
+              type="button"
+              className="zoom-fit"
+              title="Fit network to view"
+              aria-label={Math.round(pose.scale * 100) + '% zoom, fit network to view'}
+              onClick={() => setPose((c) => ({ ...c, pan: [0, 0], scale: 1 }))}
+            >
+              {Math.round(pose.scale * 100)}%
+            </button>
+            <IconButton
+              title="Zoom in"
+              disabled={pose.scale >= 6}
+              onClick={() => setPose((c) => zoomAt(c, 1.2))}
+            >
+              <Plus size={14} />
+            </IconButton>
+          </div>
+        </div>
+        <Viewport
+          name={model.name}
+          count={n}
+          first={low}
+          last={high}
+          signal={comparison ? undefined : signal}
+          live={live}
+          active={focus}
+          pinned={pinned}
+          pose={pose}
+          setPose={setPose}
+          spin={spin}
+          stop={() => setSpin(false)}
+          pause={paused}
+          inspect={inspect}
+          hover={setHover}
+          description={description}
+          reset={reset}
+        />
+        <div className="net-footer">
+          {focus < 0 ? (
+            <span className="orbit-guide">
+              <Move3d size={14} /> Drag to orbit <span>· Shift-drag to pan · Click a ring to inspect</span>
+            </span>
+          ) : (
+            <div className="inspection">
+              {pinned >= 0 && (
+                <IconButton title="Previous layer" disabled={focus === 0} onClick={() => inspect(focus - 1)}>
+                  <ChevronLeft size={15} />
+                </IconButton>
+              )}
+              <span className="layer-readout" role={pinned >= 0 ? 'status' : undefined}>
+                <b>L{focus}</b> {status(focus)}
+                {signal?.[focus] != null && focus !== n - 1 && (
+                  <span className="net-strength">Signal {signal[focus].toFixed(3)}</span>
+                )}
+              </span>
+              {pinned >= 0 && (
+                <>
+                  <IconButton
+                    title="Next layer"
+                    disabled={focus === n - 1}
+                    onClick={() => inspect(focus + 1)}
+                  >
+                    <ChevronRight size={15} />
+                  </IconButton>
+                  <IconButton title="Clear inspected layer" onClick={() => inspect(-1)}>
+                    <X size={14} />
+                  </IconButton>
+                </>
+              )}
+            </div>
+          )}
+          <span className="orbit-stats" title="Transformer blocks and hidden size per block">
+            {n} layers <b>·</b> width {model.width.toLocaleString('en')}
+          </span>
+        </div>
       </div>
       <div className="range-panel">
         <div className="row between">
           <span className="row range-label">
             <Layers3 size={16} />
-            {signal ? 'Layer signal' : 'Layer range'}
+            {comparison?.source ?? (signal ? 'Layer signal' : 'Layer range')}
             <span className="range-number">{displayRange(range)}</span>
           </span>
           <span className="muted small">
@@ -249,10 +397,15 @@ export function Explorer({ model, range, change, signal, live = false, children 
           </span>
         </div>
         <div
+          title="Each mark represents one layer. The final block is reserved."
+          style={{ gap: 'min(3px, ' + 31 / n + '%)' }}
           ref={track}
           className={'range-track' + (change ? ' editable' : '')}
           onPointerDown={(e) => {
-            if (!change) return
+            if (!change) {
+              inspect(position(e.clientX))
+              return
+            }
             const value = position(e.clientX)
             const target = (e.target as HTMLElement).dataset.handle
             handle.current =
@@ -263,17 +416,19 @@ export function Explorer({ model, range, change, signal, live = false, children 
                   : 'max'
             e.currentTarget.setPointerCapture(e.pointerId)
             if (!target) adjust(handle.current, value)
+            setHover(value)
           }}
           onPointerMove={(e) => {
             const value = position(e.clientX)
-            setFocus(value)
+            setHover(value)
             if (handle.current) adjust(handle.current, value)
           }}
           onPointerUp={(e) => {
             handle.current = null
-            e.currentTarget.releasePointerCapture(e.pointerId)
+            if (e.currentTarget.hasPointerCapture(e.pointerId))
+              e.currentTarget.releasePointerCapture(e.pointerId)
           }}
-          onPointerLeave={() => setFocus(-1)}
+          onPointerLeave={() => setHover(-1)}
           onPointerCancel={() => {
             handle.current = null
           }}
@@ -281,7 +436,11 @@ export function Explorer({ model, range, change, signal, live = false, children 
           {Array.from({ length: n }, (_, i) => (
             <i
               key={i}
-              style={{ height: signal ? Math.round(16 + (84 * (signal[i] || 0)) / maxSignal) + '%' : '100%' }}
+              style={{
+                height: signal
+                  ? Math.round(16 + (84 * Math.max(0, signal[i] || 0)) / maxSignal) + '%'
+                  : '100%',
+              }}
               className={(i >= low && i <= high ? 'chosen ' : '') + (focus === i ? 'bright' : '')}
             />
           ))}
@@ -313,11 +472,96 @@ export function Explorer({ model, range, change, signal, live = false, children 
               />
             ))}
         </div>
-        <div className="row between ticks">
-          {Array.from({ length: steps + 1 }, (_, i) => (
-            <span key={i}>{Math.round((i / steps) * (n - 1))}</span>
-          ))}
-        </div>
+        {comparison && (
+          <div className="network-comparison">
+            <div className="compare-strip" aria-hidden="true" style={{ gap: 'min(3px, ' + 31 / n + '%)' }}>
+              {Array.from({ length: n }, (_, i) => (
+                <i
+                  key={i}
+                  className={
+                    (comparison.layers.includes(i) ? 'present ' : '') + (i === focus ? 'focused' : '')
+                  }
+                />
+              ))}
+            </div>
+            <div className="compare-key">
+              <span>
+                {comparison.label} · {comparison.layers[0]}–{comparison.layers[comparison.layers.length - 1]}
+              </span>
+              <span>
+                {focus < 0
+                  ? comparison.shared + ' shared'
+                  : 'L' + focus + (comparison.layers.includes(focus) ? ' edited' : ' unchanged')}
+              </span>
+            </div>
+          </div>
+        )}
+        {pose.kind === 'layers' ? (
+          <>
+            <div className="layer-prompt">
+              {pinned >= 0 && strength(pinned) ? (
+                <>
+                  <b>L{pinned} strength</b>
+                  <span className="pin-strength">{strength(pinned)}</span>
+                </>
+              ) : (
+                <>
+                  Inspect a layer <span>Last block reserved</span>
+                </>
+              )}
+            </div>
+            <div
+              className="layer-index"
+              role="group"
+              aria-label="All layers"
+              style={{
+                gridTemplateColumns: 'repeat(' + columns + ',minmax(0,1fr))',
+                columnGap: columns === n ? 'min(3px, ' + 31 / n + '%)' : '4px',
+              }}
+            >
+              {Array.from({ length: n }, (_, i) => (
+                <button
+                  type="button"
+                  key={i}
+                  tabIndex={i === cursor ? 0 : -1}
+                  onKeyDown={(e) => {
+                    if (e.ctrlKey || e.altKey || e.metaKey) return
+                    const moves: Record<string, number> = {
+                      ArrowRight: i + 1,
+                      ArrowLeft: i - 1,
+                      ArrowUp: i - columns,
+                      ArrowDown: i + columns,
+                      Home: 0,
+                      End: n - 1,
+                    }
+                    if (!Object.hasOwn(moves, e.key)) return
+                    e.preventDefault()
+                    const which = clamp(moves[e.key], 0, n - 1)
+                    inspect(which)
+                    e.currentTarget.parentElement!.querySelectorAll('button')[which].focus()
+                  }}
+                  aria-pressed={pinned === i}
+                  aria-label={'Inspect ' + description(i).toLowerCase()}
+                  className={(i >= low && i <= high ? 'in-range ' : '') + (focus === i ? 'current' : '')}
+                  title={description(i)}
+                  onPointerEnter={(e) => {
+                    if (e.pointerType === 'mouse') setHover(i)
+                  }}
+                  onPointerLeave={() => setHover(-1)}
+                  onClick={() => inspect(pinned === i ? -1 : i)}
+                >
+                  {i}
+                </button>
+              ))}
+            </div>
+          </>
+        ) : (
+          <div className="row between ticks">
+            {Array.from({ length: steps + 1 }, (_, i) => (
+              <span key={i}>{Math.round((i / steps) * (n - 1))}</span>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   )

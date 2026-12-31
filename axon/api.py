@@ -10,7 +10,7 @@ from pydantic import Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import catalog, hub, jobs, paths
-from .recipes import PRESETS, Recipe, Schema, Text
+from .recipes import BALANCED, PRESETS, Recipe, Schema, Text
 
 
 class Local(Schema):
@@ -52,6 +52,8 @@ def result_file(run_id, filename):
         "recipe.json",
         "report.json",
         "directions.safetensors",
+        "choice-checks.json",
+        "choice-trials.safetensors",
         "manifest.json",
         "adapter.gguf",
         "adapter_model.safetensors",
@@ -114,9 +116,10 @@ def create_app():
     @app.get("/api/v1/info")
     def info():
         return {
-            "version": "0.1.0",
+            "version": "0.3.0",
             "system": catalog.system_info(),
             "presets": PRESETS,
+            "balanced": BALANCED,
             "cli": str(paths.ROOT / ".venv" / "bin" / "axon"),
             "starter": {"repo": hub.STARTER, "key": hub.STARTER_FILE, "revision": hub.STARTER_REV},
         }

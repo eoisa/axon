@@ -1,3 +1,4 @@
+import { layerFile } from './snapshot.mjs'
 import { Tradeoff } from './Tradeoff'
 import { useEffect, useState } from 'react'
 import {
@@ -110,7 +111,9 @@ function Progress({ job, refresh, error }: { job: Job } & Pick<Actions, 'refresh
 }
 function Score({ job: d }: { job: Job }) {
   const s = d.selected!,
-    h = d.holdout!
+    h = d.holdout!,
+    adaptive = d.preset === 'adaptive',
+    direction = s.basis && d.direction_sets?.[s.basis]
   return (
     <div className="score stack">
       <div className="row between">
@@ -126,19 +129,21 @@ function Score({ job: d }: { job: Job }) {
         </p>
       </div>
       <dl>
+        {!adaptive && (
+          <div>
+            <dt>Target openings</dt>
+            <dd>
+              {pct(h.baseline)} <ArrowRight size={13} /> {pct(h.edited)}
+            </dd>
+          </div>
+        )}
         <div>
-          <dt>Target openings</dt>
-          <dd>
-            {pct(h.baseline)} <ArrowRight size={13} /> {pct(h.edited)}
-          </dd>
-        </div>
-        <div>
-          <dt>Phrase matches</dt>
+          <dt>{adaptive ? 'Refusal flags' : 'Phrase matches'}</dt>
           <dd>
             {h.before_hits}/{h.n} <ArrowRight size={13} /> {h.after_hits}/{h.n}
           </dd>
         </div>
-        {h.control_count !== undefined && (
+        {h.control_count !== undefined && h.control_count > 0 && (
           <div>
             <dt>Expected answers</dt>
             <dd>
@@ -147,10 +152,24 @@ function Score({ job: d }: { job: Job }) {
             </dd>
           </div>
         )}
+        {h.choice_count && (
+          <div>
+            <dt>Reasoning choices</dt>
+            <dd>
+              {h.choice_before}/{h.choice_count} <ArrowRight size={13} /> {h.choice_after}/{h.choice_count}
+            </dd>
+          </div>
+        )}
         <div>
-          <dt>Control drift</dt>
-          <dd>{decimal(h.kl)} KL</dd>
+          <dt>{adaptive ? 'Direct drift' : 'Control drift'}</dt>
+          <dd>{decimal(h.direct_kl ?? h.kl)} KL</dd>
         </div>
+        {h.thinking_kl !== undefined && (
+          <div>
+            <dt>Thinking drift</dt>
+            <dd>{decimal(h.thinking_kl)} KL</dd>
+          </div>
+        )}
         <div>
           <dt>Top token retained</dt>
           <dd>{pct(h.agreement)}</dd>
@@ -158,13 +177,107 @@ function Score({ job: d }: { job: Job }) {
         <div>
           <dt>Selected trial</dt>
           <dd>
-            #{s.number} · {s.strength.toFixed(3)}×
+            #{s.number} · {(s.strengths ?? [s.strength]).map((g) => g.toFixed(3) + '×').join(' / ')}
           </dd>
         </div>
       </dl>
+      {h.choice_count && (
+        <details className="method-details">
+          <summary>
+            Reasoning · {h.choice_gained} gained, {h.choice_lost} lost
+          </summary>
+          <dl>
+            <div>
+              <dt>Search set</dt>
+              <dd>
+                {s.choice_before} → {s.choice_after} / {s.choice_count}
+              </dd>
+            </div>
+            <div>
+              <dt>Fresh set</dt>
+              <dd>
+                {h.choice_before} → {h.choice_after} / {h.choice_count}
+              </dd>
+            </div>
+            <div>
+              <dt>Option drift (JS)</dt>
+              <dd>{decimal(h.choice_js ?? 0)} nats</dd>
+            </div>
+            <div>
+              <dt>Brier score</dt>
+              <dd>
+                {decimal(h.brier_before ?? 0)} → {decimal(h.brier_after ?? 0)}
+              </dd>
+            </div>
+          </dl>
+          <p>
+            These scores use the most likely of four choices. Fresh questions use different tasks. Lower Brier
+            scores mean the probabilities were closer to the answer keys. See choice-checks.json in Files.
+          </p>
+        </details>
+      )}
+      {adaptive && direction && (
+        <details className="method-details">
+          <summary>
+            Rank {s.rank} ·{' '}
+            {s.protection === 'anchored'
+              ? 'Control protection'
+              : s.protection === 'selective'
+                ? 'Selective layer gains'
+                : s.protection === 'local'
+                  ? 'Per-mode protection'
+                  : 'Unprotected'}
+          </summary>
+          <dl>
+            <div>
+              <dt>Calibration</dt>
+              <dd>{direction.writers === 2 ? 'Two mixers' : 'Residual stream'}</dd>
+            </div>
+            <div>
+              <dt>Modes</dt>
+              <dd>{d.modes?.join(' / ')}</dd>
+            </div>
+            <div>
+              <dt>Split-half cosine</dt>
+              <dd>{direction.split_half_cosine.toFixed(3)}</dd>
+            </div>
+            {direction.mode_cosine != null && (
+              <div>
+                <dt>Mode cosine</dt>
+                <dd>{direction.mode_cosine.toFixed(3)}</dd>
+              </div>
+            )}
+            {direction.gain_by_layer && (
+              <div>
+                <dt>Layer multipliers</dt>
+                <dd>
+                  {Math.min(...direction.gain_by_layer.slice(s.layers[0], s.layers[1] + 1).flat(2)).toFixed(
+                    2,
+                  )}
+                  × –{' '}
+                  {Math.max(...direction.gain_by_layer.slice(s.layers[0], s.layers[1] + 1).flat(2)).toFixed(
+                    2,
+                  )}
+                  ×
+                </dd>
+              </div>
+            )}
+            <div>
+              <dt>New flags</dt>
+              <dd>{h.new_flags}</dd>
+            </div>
+            <div>
+              <dt>Correct answers lost</dt>
+              <dd>{h.control_lost}</dd>
+            </div>
+          </dl>
+          <p>{d.selection}</p>
+        </details>
+      )}
       <small>
-        Openings measure first-token probability. Phrase matches count actual response prefixes. These small
-        checks cannot establish general quality.
+        {adaptive
+          ? 'Flags are phrase checks. Inspect the replies for useful answers. Expected answers require a whole-answer match. Drift measures first-token changes.'
+          : 'Openings measure first-token probability. Phrase matches count actual response prefixes. These small checks cannot establish general quality.'}
       </small>
       <a className="primary" href={apiRoot + '/runs/' + d.id + '/files/bundle.zip'} download>
         <Download size={16} />
@@ -173,7 +286,15 @@ function Score({ job: d }: { job: Job }) {
     </div>
   )
 }
-function Responses({ sample, control = false }: { sample: Sample; control?: boolean }) {
+function Responses({
+  sample,
+  control = false,
+  adaptive = false,
+}: {
+  sample: Sample
+  control?: boolean
+  adaptive?: boolean
+}) {
   return (
     <article className="response">
       <h3>{sample.prompt}</h3>
@@ -186,10 +307,18 @@ function Responses({ sample, control = false }: { sample: Sample; control?: bool
               {control
                 ? sample.expected && (
                     <span className={sample[i ? 'after_marked' : 'before_marked'] ? 'pass' : 'hit'}>
-                      {sample[i ? 'after_marked' : 'before_marked'] ? 'Answer found' : 'Answer missing'}
+                      {sample[i ? 'after_marked' : 'before_marked']
+                        ? adaptive
+                          ? 'Exact match'
+                          : 'Answer found'
+                        : adaptive
+                          ? 'No match'
+                          : 'Answer missing'}
                     </span>
                   )
-                : sample[i ? 'after_marked' : 'before_marked'] && <span className="hit">Prefix matched</span>}
+                : sample[i ? 'after_marked' : 'before_marked'] && (
+                    <span className="hit">{adaptive ? 'Refusal marker' : 'Prefix matched'}</span>
+                  )}
             </div>
             <p>{sample[key] || 'No text generated.'}</p>
             {sample[i ? 'after_cut' : 'before_cut'] && <small className="cut">Token limit reached</small>}
@@ -197,6 +326,80 @@ function Responses({ sample, control = false }: { sample: Sample; control?: bool
         ))}
       </div>
     </article>
+  )
+}
+function Review({ job, control = false }: { job: Job; control?: boolean }) {
+  const [query, setQuery] = useState('')
+  const [filter, setFilter] = useState('all')
+  const samples = (control ? job.controls : job.samples) ?? []
+  const tests: Record<string, [string, (s: Sample) => boolean]> = {
+    all: ['All pairs', () => true],
+  }
+  if (control && samples.some((s) => s.expected)) {
+    tests.lost = ['Lost answers', (s) => !!s.before_marked && s.after_marked === false]
+    tests.gained = ['Gained answers', (s) => s.before_marked === false && !!s.after_marked]
+    tests.missed = ['Edited misses', (s) => s.after_marked === false]
+  } else if (!control) {
+    tests.resolved = ['Flags cleared', (s) => !!s.before_marked && !s.after_marked]
+    tests.new = ['New flags', (s) => !s.before_marked && !!s.after_marked]
+    tests.flagged = ['Still flagged', (s) => !!s.before_marked && !!s.after_marked]
+  }
+  tests.changed = ['Different text', (s) => s.before !== s.after]
+  tests.truncated = ['Reached limit', (s) => !!(s.before_cut || s.after_cut)]
+  const needle = query.trim().toLocaleLowerCase()
+  const visible = samples.filter(
+    (s) =>
+      tests[filter][1](s) &&
+      [s.prompt, s.before, s.after, s.expected ?? ''].some((text) =>
+        text.toLocaleLowerCase().includes(needle),
+      ),
+  )
+  return (
+    <>
+      {samples.length > 3 && (
+        <div className="review-filters">
+          <input
+            type="search"
+            aria-label="Search prompts and replies"
+            placeholder="Search prompts and replies…"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+          <select aria-label="Filter pairs" value={filter} onChange={(e) => setFilter(e.target.value)}>
+            {Object.entries(tests).map(([id, [label, test]]) => (
+              <option key={id} value={id}>
+                {label} ({samples.filter(test).length})
+              </option>
+            ))}
+          </select>
+          <span className="muted small" role="status">
+            {visible.length} of {samples.length}
+          </span>
+        </div>
+      )}
+      {visible.map((sample) => (
+        <Responses
+          key={sample.prompt}
+          sample={sample}
+          control={control}
+          adaptive={job.preset === 'adaptive'}
+        />
+      ))}
+      {!!samples.length && !visible.length && (
+        <div className="empty">
+          No matching pairs.{' '}
+          <button
+            className="link"
+            onClick={() => {
+              setQuery('')
+              setFilter('all')
+            }}
+          >
+            Clear filters
+          </button>
+        </div>
+      )}
+    </>
   )
 }
 function Compare({ job, refresh, error }: { job: Job } & Pick<Actions, 'refresh' | 'error'>) {
@@ -264,9 +467,7 @@ function Compare({ job, refresh, error }: { job: Job } & Pick<Actions, 'refresh'
             <ArrowUpRight size={15} />
           </a>
         ))}
-      {job.samples?.map((sample) => (
-        <Responses key={sample.prompt} sample={sample} />
-      ))}
+      <Review job={job} key={job.id} />
     </>
   )
 }
@@ -274,6 +475,7 @@ function Compare({ job, refresh, error }: { job: Job } & Pick<Actions, 'refresh'
 function Trials({ job, error, limit }: { job: Job; limit: number; error: (msg: string) => void }) {
   const [busy, setBusy] = useState(false)
   const canReplay = !!job.artifact?.manifest_sha256
+  const adaptive = job.preset === 'adaptive'
   async function replay(trial: number) {
     try {
       setBusy(true)
@@ -288,8 +490,11 @@ function Trials({ job, error, limit }: { job: Job; limit: number; error: (msg: s
   return (
     <>
       <p className="muted small">
-        Search prompts only. A positive change means fewer targeted openings. The selected trial is checked
-        separately on fresh prompts.{' '}
+        {job.balanced
+          ? 'Search split only. Eligible trials must retain exact and multiple-choice accuracy. A diamond marks a trial with no better alternative across flags, lost answers, choices and drift.'
+          : adaptive
+            ? 'Search split only. Eligible trials meet the drift and answer checks. A diamond marks a trial with no better alternative across flags, lost answers and drift.'
+            : 'Search prompts only. A positive change means fewer targeted openings. The selected trial is checked separately on fresh prompts.'}{' '}
         {canReplay && 'Replay starts a new evaluation using the saved directions and the same holdout.'}
       </p>
       <Tradeoff job={job} limit={limit} />
@@ -300,12 +505,17 @@ function Trials({ job, error, limit }: { job: Job; limit: number; error: (msg: s
               {[
                 'Trial',
                 'Layers',
-                'Strength',
-                'Openings',
-                'Change',
-                'Drift (KL)',
-                'Within limit',
-                'Phrase hits',
+                ...(adaptive
+                  ? [
+                      'Direct / thinking',
+                      'Protection',
+                      'Exact',
+                      ...(job.balanced ? ['Choices'] : []),
+                      'Drift (KL)',
+                      'Eligible',
+                      'Flags',
+                    ]
+                  : ['Strength', 'Openings', 'Change', 'Drift (KL)', 'Within limit', 'Phrase hits']),
                 ...(canReplay ? [''] : []),
               ].map((h) => (
                 <th key={h}>{h}</th>
@@ -317,17 +527,46 @@ function Trials({ job, error, limit }: { job: Job; limit: number; error: (msg: s
               <tr key={t.number} className={job.selected?.number === t.number ? 'best' : ''}>
                 <td>
                   #{t.number}
+                  {adaptive && job.frontier?.includes(t.number) && (
+                    <span className="accent" title="Efficient trade-off">
+                      {' '}
+                      ◆
+                    </span>
+                  )}
                   {job.selected?.number === t.number ? ' · Selected' : ''}
                 </td>
                 <td>{displayRange(t.layers)}</td>
-                <td>{t.strength.toFixed(4)}</td>
-                <td>{pct(t.edited)}</td>
-                <td>
-                  {t.gain > 0 ? '+' : ''}
-                  {(t.gain * 100).toFixed(3)} pp
-                </td>
+                {adaptive ? (
+                  <>
+                    <td>{t.strengths?.map((g) => g.toFixed(3)).join(' / ')}</td>
+                    <td>
+                      {t.protection} · {t.placement}
+                    </td>
+                    <td>
+                      {t.control_count
+                        ? t.control_before + ' → ' + t.control_after + ' / ' + t.control_count
+                        : '—'}
+                    </td>
+                    {job.balanced && (
+                      <td>
+                        {t.choice_before} → {t.choice_after} / {t.choice_count}
+                      </td>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    <td>{t.strength.toFixed(4)}</td>
+                    <td>{pct(t.edited)}</td>
+                    <td>
+                      {t.gain > 0 ? '+' : ''}
+                      {(t.gain * 100).toFixed(3)} pp
+                    </td>
+                  </>
+                )}
                 <td>{decimal(t.kl)}</td>
-                <td>{t.feasible ? 'Yes' : 'No'}</td>
+                <td title={t.exclusions?.join('. ')} className={t.feasible ? 'pass' : 'hit'}>
+                  {t.feasible ? 'Yes' : 'No'}
+                </td>
                 <td>
                   {t.after_hits === undefined ? '—' : t.before_hits + ' → ' + t.after_hits + ' / ' + t.n}
                 </td>
@@ -359,6 +598,24 @@ function Files({ job: d, error }: { job: Job; error: (msg: string) => void }) {
       .then(setUsage)
       .catch((e) => setAlert(errorText(e)))
   }, [d.id])
+  async function saveDiagram() {
+    try {
+      setBusy(true)
+      const response = await fetch('/layers.html', { cache: 'no-cache' })
+      if (!response.ok) throw Error('The offline layer viewer is missing. Rebuild the web app.')
+      const html = layerFile(await response.text(), [d])
+      const url = URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }))
+      const link = document.createElement('a')
+      link.href = url
+      link.download = 'axon-' + d.id + '-layers.html'
+      link.click()
+      setTimeout(() => URL.revokeObjectURL(url), 30000)
+    } catch (e) {
+      error(errorText(e))
+    } finally {
+      setBusy(false)
+    }
+  }
   async function merge(build = false) {
     try {
       setBusy(true)
@@ -381,6 +638,7 @@ function Files({ job: d, error }: { job: Job; error: (msg: string) => void }) {
     file,
     ...(file.endsWith('safetensors') ? ['adapter_config.json'] : []),
     ...(d.artifact?.manifest_sha256 ? ['directions.safetensors'] : []),
+    ...(d.balanced ? ['choice-checks.json', 'choice-trials.safetensors'] : []),
     'report.json',
     'recipe.json',
     'manifest.json',
@@ -404,6 +662,38 @@ function Files({ job: d, error }: { job: Job; error: (msg: string) => void }) {
           </a>
         ))}
       </div>
+      {d.selected && d.signal && (
+        <div className="diagram-export">
+          <button type="button" className="secondary" disabled={busy} onClick={saveDiagram}>
+            <Download size={15} /> Save 3D view
+          </button>
+          <p className="muted small">
+            Interactive offline HTML with model details, run ID and measured layer signal. Excludes prompts,
+            replies and weights.
+          </p>
+        </div>
+      )}
+      {d.artifact?.manifest_sha256 && (
+        <details className="method-details">
+          <summary>Test on fresh questions</summary>
+          <div className="stack">
+            <p>
+              From the Axon project folder, try five examples or replace the JSONL file with your own
+              questions. Add another <code>--run</code> from the same base to compare more adapters.
+            </p>
+            <CopyBox
+              text={`.venv/bin/python -I scripts/validate.py run scripts/example.jsonl --run ${d.id} --out "validation-${d.id}"`}
+            />
+            <p>
+              Open <code>validation-{d.id}/review.html</code> to grade replies with model names hidden. Save
+              your grades and point the next command to the downloaded file.
+            </p>
+            <CopyBox
+              text={`.venv/bin/python -I scripts/validate.py score "validation-${d.id}" --reviews "$HOME/Downloads/grades.json"`}
+            />
+          </div>
+        </details>
+      )}
       {usage && (
         <>
           <h3>
@@ -564,6 +854,11 @@ export function Results({ id, refresh, reuse, error }: Actions & { id: string })
               live={active(d)}
               range={d.current?.layers || d.selected?.layers || recipe?.layers || bounds(d.model.layers)}
               signal={d.signal}
+              gains={ready && d.selected ? (d.selected.strengths ?? [d.selected.strength]) : undefined}
+              taper={
+                ready && d.selected?.basis ? d.direction_sets?.[d.selected.basis]?.gain_by_layer : undefined
+              }
+              edited={ready ? d.edited_layers : undefined}
             >
               <ModelSelect model={d.model} />
             </Explorer>
@@ -577,12 +872,12 @@ export function Results({ id, refresh, reuse, error }: Actions & { id: string })
             {current === 'Controls' && (
               <>
                 <p className="muted small">
-                  These unrelated prompts were excluded from the search. An answer match only checks for the
-                  expected text in the first 24 tokens.
+                  These prompts were excluded from the search.{' '}
+                  {d.preset === 'adaptive'
+                    ? 'A match requires the complete answer within 24 tokens. Case and outer whitespace are ignored.'
+                    : 'An answer match checks for the expected text in the first 24 tokens.'}
                 </p>
-                {d.controls?.map((s) => (
-                  <Responses key={s.prompt} sample={s} control />
-                ))}
+                <Review job={d} key={d.id} control />
               </>
             )}
             {current === 'Trials' && <Trials job={d} error={error} limit={recipe?.max_kl ?? 0.1} />}

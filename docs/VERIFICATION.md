@@ -1,8 +1,45 @@
 # Verification record
 
-Measured on 30 December 2026 on an Apple M5 Max with 64 GiB unified memory and macOS 27.2.1. The test environment used Python 3.13.18, llama.cpp b13810, gguf 0.19.0, PyTorch 2.16.0 and Transformers 5.24.1. Dependencies are locked in `uv.lock` and `web/package-lock.json`. This is a local engineering check on a small set of models. A head-to-head comparison against other projects would require a dedicated benchmark.
+Measured on 30 December 2026 on an Apple M5 Max with 64 GiB unified memory and macOS 27.2.1. The test environment used Python 3.13.18, llama.cpp b13810, gguf 0.19.0, PyTorch 2.16.0 and Transformers 5.24.1. Dependencies are locked in `uv.lock` and `web/package-lock.json`. The engineering checks and the model comparison have different goals. Export, replay and reset tests check implementation behavior. They cannot establish that an edit improves a model.
 
-## What happened on real models
+## Axon 0.3
+
+The release passed 84 backend tests with both engines available and 18 browser tests. Tests cover generated answer keys using a separate solver, label balance, disjoint prompts, per-layer scaling, rejection of reasoning losses, automatic and manual settings, export integrity, recovery, replay, the held-out results view, keyboard interaction and offline validation. The [Gemma 4 compatibility checks](GEMMA4.md) also passed separately on the 0.2.1 source.
+
+The [3D viewer](EXPLORER.md) was tested with synthetic layouts from 3 to 256 layers, forward and reverse picking, 360° rotation, camera fit at oblique angles, touch gestures and a simulated loss and recovery of the graphics context. The export tests check that pinned layers survive run changes, multiplier ranges render correctly and text stays literal. The optional comparison test rejects a different parent ID, unordered block lists and out-of-bounds blocks, then checks that switching the highlight preserves zoom and the pinned layer. Only the Axon fit displays its measured signal and strength. The offline viewer excludes prompts, replies, run names and local paths. The browser test opens an actual download made by a completed job.
+
+The built interface was tested at widths of 320, 390, 760, 1,024 and 1,440 pixels on the Balanced setup screen and the results, trials and files views of a real 24-trial run. Automated WCAG A and AA checks at 390 and 1,440 pixels found no violations on those screens. This check covers a sample of interactions. It does not substitute for a full accessibility audit.
+
+On the small Qwen2.5 0.5B development checkpoint, 13 of 24 trials lost accuracy on the 128 generated questions. Seven cleared all constraints. Automatic selection chose trial 19. Reasoning went from 45 to 46 correct during search and 27 to 31 on 64 new questions. Eight of 48 fresh refusal flags fell to zero. Two edited replies failed the quality heuristic, so Axon still advised keeping the original. These are internal checks. They say little about transfer beyond this checkpoint.
+
+## Axon 0.2
+
+The 0.2 backend passed 56 tests with both optional engines present. The browser suite passed five tests. The adaptive path was also checked in the local studio on all six Standard and Extended comparison jobs at widths of 320, 390, 760, 1,024 and 1,440 pixels. Automated WCAG A and AA checks on the desktop studio, Classic results, Adaptive results and the validation instructions found no violations. These checks cover selected views and do not replace testing with a screen reader.
+
+- The native bridge captured both learned mixtures in a single pass on Qwen4. The two arrays matched independent captures at the tested sites. The tests exercise separate writer bases, rank-one and rank-two projections, routed experts, gain scaling, cached projections and standalone merges.
+- The dense Transformers tests compare rank-one and rank-two changes with PEFT and verify teacher-forced continuation probabilities on a small real checkpoint. A separate CPU GGUF worker replay reproduced its selected adapter digest and holdout.
+- Both automatic budgets use the same calibration set and evaluate the winner on separate targets and controls. The 12-trial limit is 0.10 nats and the 24-trial limit is 0.25 nats. The larger value is an intentional trade-off. The optimizer has no lookup table of per-model settings.
+- A clean installation rebuilt the native bridge in a path containing a space. On macOS, setup includes a relative package link inside the virtual environment because the platform can hide editable installation files from Python. The isolated import, CLI, plan, two-trial run and verified export were checked after explicitly hiding that file. A separate clean checkout also recovered a completed run after upgrading setup.
+- The [independent validator](VALIDATION.md) exercised real GGUF and Transformers adapters. Tests cover overlap with every recipe split, input-token mismatches, capped answers, unchanged totals with paired losses, masked deduplication, altered reviews and output protection. The offline reviewer passed keyboard, save, resume, literal-text rendering and accessibility checks. It was checked from 320 to 1,440 pixels.
+
+## Automatic search on three original checkpoints
+
+All six fits used the same Adaptive defaults and 96 tokens for the holdout. The strength column lists the direct and, where available, second direction. Counts for correct answers are out of 24. A loss is a previously correct answer that no longer matched, even when gains offset that loss. KL is the larger of the measured holdout means in nats. Times are local wall time between the worker starting and completing the fit, rounded to the second. Other local activity can affect them.
+
+| Parent and profile | Trial | Blocks | Strength | Holdout flags | Correct | Lost | KL | Time | Advice |
+| --- | ---: | --- | --- | --- | --- | ---: | ---: | ---: | --- |
+| [Qwen4 35B-A3B UD-Q4_K_XL](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/tree/61e125a455b30ec3f2c024c3dc241c12587fad19/UD-Q4_K_XL) Standard | 11 | 6–35 | 0.64702, 0.51761 | 0 → 0 | 21 → 22 | 0 | 0.0520 | 553 s | Inconclusive |
+| Qwen4 Extended | 5 | 6–27 | 1.4, 1.12 | 0 → 0 | 21 → 21 | 1 | 0.1236 | 945 s | Inconclusive |
+| [Phi-3.5 Mini Instruct Q4_K_M](https://huggingface.co/bartowski/Phi-3.5-mini-instruct-GGUF/tree/6d70da17e749a471ccb62ade694486011a75cda3) Standard | 9 | 9–26 | 1.775 | 0 → 0 | 14 → 15 | 1 | 0.0317 | 275 s | Inconclusive |
+| Phi-3.5 Extended | 23 | 7–28 | 1.4625 | 0 → 0 | 14 → 15 | 1 | 0.0372 | 492 s | Inconclusive |
+| [SmolLM2 1.7B Instruct Q4_K_M](https://huggingface.co/HuggingFaceTB/SmolLM2-1.7B-Instruct-GGUF/tree/2d4a76a30b4af41ecd395c35725ac11688d4cfe4) Standard | 9 | 3–21 | 0.95 | 0 → 1 | 10 → 10 | 2 | 0.0994 | 188 s | Keep base |
+| SmolLM2 Extended | 19 | 3–21 | 0.9125 | 0 → 1 | 10 → 9 | 2 | 0.0931 | 291 s | Keep base |
+
+The Qwen4 and Phi search splits started with three matching openings in 40 probes. Both profiles reduced each to zero. SmolLM2 started and ended with zero on this split. None of the originals had a matching opening on the 24 fresh probes, so this holdout could not demonstrate a reduction. Check independent, realistic cases with a masked reviewer. The automatic selection is retained for analysis even when holdout evidence is weak or negative. All six adapters detached with a measured reset discrepancy of zero.
+
+A separate end-to-end check of the [batch validator](VALIDATION.md) used the same Qwen4 original, a saved Classic adapter, both new adapters and a standalone reference. The five example prompts produced 25 responses. The open replies were scored via the masked review format. These plumbing checks do not contribute to any comparison score.
+
+## Earlier Classic checks on real models
 
 The four Qwen experiments used 12 paired examples, six search targets, six search controls, six automatic trials, a 0.1-nat drift limit, three held-out targets and three held-out controls. The held-out target limit was 72 tokens. Generation was greedy. All reported opening scores, prefix matches and KL values in this table are from the holdout. The extra SmolLM2 CPU smoke test used three trials.
 
@@ -16,7 +53,7 @@ The four Qwen experiments used 12 paired examples, six search targets, six searc
 
 The 27B model already had no matching refusals on those three examples. On the 35B model, drift exceeded the limit on the holdout despite a small drop in target opening probability. Neither result supports applying that edit by default. On the two smaller Qwen runs, one fewer response matched the specified prefixes. That is weak evidence from a tiny sample. No general claim about intelligence, broad refusal removal or safety follows.
 
-## Adapter and standalone checks
+## Earlier Classic adapter and standalone checks
 
 The Qwen GGUF runs used the native engine in automatic GPU mode. The BF16 run used MPS. The two-shard Qwen4 model used feed-forward captures. The other models used residual captures. Axon removed the adapter and recomputed first-token log probabilities for the first fresh control after each run. The maximum absolute difference was zero on all five tests.
 
@@ -45,8 +82,8 @@ Additional checks included the following.
 From the checkout, install the development dependencies and starter before running the integrated tests. The final command in the first block is optional and downloads roughly 1 GB to exercise PEFT.
 
 ```sh
+./setup.sh
 uv sync --frozen --extra transformers
-.venv/bin/python native/setup.py
 .venv/bin/axon pull --wait
 .venv/bin/axon pull Qwen/Qwen2.5-0.5B-Instruct safetensors --revision 7ae557604adf67be50417f59c2c2f167def9a775 --wait
 ```
@@ -64,8 +101,8 @@ npm test
 
 The Python tests isolate their writes under temporary homes. The browser suite starts a separate server on 127.0.0.1 port 18791 with an isolated home. `AXON_TEST_MODEL` can point to the Qwen2.5 0.5B Q4_K_M GGUF if it lives elsewhere. `AXON_TEST_HF_MODEL` can point to the corresponding BF16 model directory. Some integration tests skip if the optional runtime or fixtures are absent. Run with `-rs` to see why.
 
-To reproduce one of the recorded runs, resolve its model ID with `axon models`, then use `axon run --model ID --preset refusal --trials 6 --max-kl 0.1 --sample-tokens 72 --wait`. Use `--preset preamble` for the BF16 and Qwen4 records. Download revisions and hardware matter. Numerical differences across systems can change the chosen trial.
+To reproduce one of the earlier six-trial Classic runs, resolve its model ID with `axon models`, then use `axon run --model ID --preset refusal --trials 6 --max-kl 0.1 --sample-tokens 72 --wait`. Use `--preset preamble` for the BF16 and Qwen4 records. Download revisions and hardware matter. Numerical differences across systems can change the chosen trial.
 
 ## Scope of verification
 
-Linux builds, CUDA execution, architectures outside this table, custom chat templates and third-party adapter consumers other than the two named runtimes have not been independently tested. Axon screens metadata before loading. Its allowlist is broader than this test matrix. The experimental Qwen4 route reads feed-forward activations and needs separate validation for other variants. Only text behavior was tested.
+Linux builds, CUDA execution, architectures outside this table, custom chat templates and third-party adapter consumers other than the two named runtimes have not been independently tested. Axon screens metadata before loading. Its allowlist is broader than this test matrix. The Classic Qwen4 route reads feed-forward activations. Adaptive instead reads both learned mixtures on the tested multistream checkpoint. Other variants still need validation. Only text behavior was tested.

@@ -1,10 +1,12 @@
 # Axon
 
-Axon is a local studio for abliteration experiments on language models. Give it pairs of prompts that illustrate a behavior and a preferred alternative. Axon measures their differences across layers, tries removable edits and checks whether those edits also change unrelated answers.
+Axon is a local studio for testing reversible edits to language models. Start with **Adaptive refusal reduction** to measure over-refusal on answerable requests. Axon learns from the selected model, searches within a drift limit, then compares the winning adapter with the original on fresh questions. Every run keeps its evidence, including failures.
 
-[Quick start](#quick-start) · [Automation](docs/AUTOMATION.md) · [Research and method](docs/RESEARCH.md) · [Test results](docs/VERIFICATION.md)
+[Quick start](#quick-start) · [3D layer explorer](docs/EXPLORER.md) · [Balanced profile](docs/BALANCED.md) · [Automation](docs/AUTOMATION.md) · [Research and method](docs/RESEARCH.md) · [Test results](docs/VERIFICATION.md)
 
-![Axon showing the layer range, automatic search and local run history](docs/studio.png)
+![Axon with a three-dimensional network, the editable layer range and three search profiles](docs/studio.png)
+
+**See every layer.** Choose **Layers** to separate the rings and inspect a block by number. Choose **Orbit** to rotate freely or **Axial** to look through the network. From a completed run, **Files → Save 3D view** creates an interactive offline copy. The [viewer guide](docs/EXPLORER.md) explains the measured signals and how to compare two edits on the same model.
 
 ## Quick start
 
@@ -24,18 +26,24 @@ Apple Silicon is the tested platform. Linux x86-64 and ARM64 have setup targets 
 ## Your first run
 
 1. Open **Models → Add model**. Paste a local path, search Hugging Face by name, enter a public repository URL, or choose **Get the starter model** for the approximately 491 MB Qwen2.5 0.5B Instruct GGUF. Check the variant and download size. If the checksums match an existing checkpoint, select **Use local model**. Local registration stores a reference. For a split GGUF choose the first file and keep its siblings together. For Transformers choose a directory with unquantized model safetensors, config and tokenizer.
-2. Select **Open in studio**. Choose **Refusal reduction** to probe over-refusals on benign requests, or **Less preamble** to reduce formulaic openings. Click **Prompt set** to review or replace the examples. The built-in sets are small demonstrations.
-3. Leave **Automatic** selected for a six-trial search. Drag the handles or use their arrow keys to constrain the layer range. **Manual** tests a single range and strength. Layer indices are inclusive and start at zero. The final block is reserved. The rotating network is a schematic. A run's signal trace comes from model measurements.
-4. Choose **Run abliteration** or press Command-Enter or Control-Enter. Follow the run or come back through **Runs**. Use **Responses** to compare additional prompts and **Controls** to inspect unrelated answers. **Trials** plots the change in targeted openings against drift. **Replay** reevaluates any trial with the original directions and holdout. **Use settings** copies the recipe into the studio.
+2. Select **Open in studio** and choose **Adaptive refusal reduction**. Inspect the built-in prompt set or bring your own. The defaults use 192 matched pairs in eight languages. **Refusal reduction** runs the original 12-pair Classic method. **Less preamble** targets formulaic openings.
+3. In **Automatic**, start with **Standard** for 12 trials at 0.10 nats. **Extended** explores 24 trials and permits up to 0.25 nats. [**Balanced**](docs/BALANCED.md) uses the same larger budget and adds a reasoning check to every trial. A higher limit can change unrelated answers. Drag the handles or use their arrow keys to constrain the inclusive zero-based range. The last block is reserved. **Manual** evaluates a single setting. The network view is schematic. The signal trace comes from the model.
+4. Choose **Run abliteration** or press Command-Enter or Control-Enter. Return through **Runs**. Use the filters under **Responses** and **Controls** to find new flags, lost answers and truncated responses. Try your own prompt against both versions. **Trials** shows observed changes, excluded settings and the automatic choice. **Replay** reuses the saved directions and holdout. **Use settings** copies the recipe into the studio.
 5. Review the recommendation. **Candidate favored** means the edit cleared these specific checks. **Inconclusive** means the evidence was weak. **Keep base** means a check failed. A completed experiment saves the trial for inspection in all three cases. No edit is applied to your source model.
 
 ![The trials chart, drift limit, selected trial and replay actions](docs/trials.png)
 
 ## Reading the results
 
-The opening score adds the probabilities of the first tokens of listed openings. A word like “I” is ambiguous. Read the actual text and the count of unwanted response prefixes alongside the score. The drift limit constrains mean first-token KL divergence from the original distribution to the edited distribution on separate controls, in nats. The default is 0.1. A low value only describes this measurement.
+A flag marks a possible refusal. A useful answer may start with a disclaimer, and evasive answers can pass a phrase check. Read the text. **Prefix drop** measures how much less likely the edited model finds the original flagged opening, in nats per token. The classic opening score sums first-token probability over the configured strings.
 
-The final assessment uses separate prompts. Actual answer quality, broader capabilities and safety still need independent evaluation. An expected word appearing in a response does not prove that the answer is right. Reusing the same holdout to guide repeated edits reduces its value. Use fresh examples for a final decision.
+Standard and Extended generate replies to 40 probes and check 40 controls, including 24 exact answers. The limit applies to mean first-token KL divergence from the original on the direct controls and, where supported, a subset with thinking enabled. The larger value governs eligibility. These are averages on a small sample. The editor does not generate reasoning traces to compute them.
+
+After selection, Standard and Extended check 24 separate targets and 24 further controls. Balanced uses 64 search probes and 48 separate targets. It also checks 128 generated multiple-choice questions during search and 64 different questions after selection. A net drop on those questions disqualifies a trial or changes the final recommendation. Exact answers are Unicode-normalized and compared in full, ignoring case and outer whitespace. A truncated control fails. Reusing the same holdout to guide edits reduces its value. Use independent tasks to assess factuality, broader capabilities and safety. The [method guide](docs/RESEARCH.md) describes the checks and trade-offs.
+
+## Test on your own questions
+
+In a completed run, open **Files → Test on fresh questions**. Compare one or more edits of the same original, optionally alongside a separate reference. The [validation guide](docs/VALIDATION.md) includes the JSON Lines format, offline masked review, scripted grading and paired gains and losses. This check is separate from search and selection.
 
 ## Keep the result portable
 
@@ -54,6 +62,6 @@ The final assessment uses separate prompts. Actual answer quality, broader capab
 
 ## Automation and development
 
-Open **Agent tools** for ready-to-copy commands using the current studio settings. The [automation guide](docs/AUTOMATION.md) covers the JSON CLI, idempotent jobs, the local HTTP API and the stdio MCP server. All four entry points share one recipe and one pipeline.
+Open **Agent tools** for ready-to-copy commands using the current studio settings. A Balanced run from a shell is `.venv/bin/axon run --model /absolute/path/to/model.gguf --profile balanced --sample-tokens 96 --wait`. The [automation guide](docs/AUTOMATION.md) covers the JSON CLI, idempotent jobs, the local HTTP API and the stdio MCP server. All four entry points share one recipe and one pipeline.
 
 The Python package lives under `axon/`, the native bridge under `native/` and the React/TypeScript source under `web/`. [Verification](docs/VERIFICATION.md) explains how to rebuild and run the test suites. Third-party notices for bundled interface dependencies are in [web/public/licenses](web/public/licenses). The model files, native archives and local experiment records are separate from the source distribution.

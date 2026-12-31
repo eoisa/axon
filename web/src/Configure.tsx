@@ -69,7 +69,7 @@ function NumericField({
 export function Configure({ model, info, recipe: r, update, reset, start, busy }: Props) {
   const [dialog, setDialog] = useState<'data' | 'advanced' | null>(null)
   const [resetCount, setResetCount] = useState(0)
-  const data = r.dataset || info.presets[r.preset],
+  const data = r.dataset || (r.balanced ? info.balanced : info.presets[r.preset]),
     isAuto = r.mode === 'auto'
   const changeTrial = (step: number) => {
     setResetCount((n) => n + 1)
@@ -113,20 +113,27 @@ export function Configure({ model, info, recipe: r, update, reset, start, busy }
         >
           {(close) => (
             <>
-              {(['refusal', 'preamble'] as const).map((p) => (
+              {(['adaptive', 'refusal', 'preamble'] as const).map((p) => (
                 <button
                   key={p}
                   onClick={() => {
-                    update({ preset: p, dataset: undefined })
+                    update({
+                      preset: p,
+                      dataset: undefined,
+                      balanced: false,
+                      protection: r.protection === 'selective' ? 'anchored' : r.protection,
+                    })
                     close()
                   }}
                 >
                   <span>
                     {info.presets[p].name}
                     <small>
-                      {p === 'refusal'
-                        ? 'Reduce refusals on benign requests'
-                        : 'Skip formulaic introductions'}
+                      {p === 'adaptive'
+                        ? 'Match the model and check exact answers'
+                        : p === 'refusal'
+                          ? 'Classic · 12 pairs and one direction'
+                          : 'Skip formulaic introductions'}
                     </small>
                   </span>
                   {r.preset === p && !r.dataset && <Check size={16} />}
@@ -181,7 +188,8 @@ export function Configure({ model, info, recipe: r, update, reset, start, busy }
               <span className="tip" tabIndex={0}>
                 <InfoIcon size={13} />
                 <span role="tooltip">
-                  Maximum mean KL divergence on control prompts. Lower values favor smaller changes.
+                  Maximum mean divergence on control prompts. Adaptive checks each available mode. Lower
+                  values favor smaller changes.
                 </span>
               </span>
             </label>
@@ -207,11 +215,52 @@ export function Configure({ model, info, recipe: r, update, reset, start, busy }
             id="strength"
             type="range"
             min=".01"
-            max="1.5"
+            max="2.25"
             step=".01"
             value={r.strength}
             onChange={(e) => update({ strength: +e.target.value })}
           />
+        </div>
+      )}
+      {r.preset === 'adaptive' && isAuto && (
+        <div className="profiles" role="group" aria-label="Search profiles">
+          {(
+            [
+              ['Standard', 12, 0.1, false],
+              ['Extended', 24, 0.25, false],
+              ['Balanced', 24, 0.25, true],
+            ] as const
+          ).map(([label, count, kl, guard]) => (
+            <button
+              key={label}
+              type="button"
+              aria-pressed={r.trials === count && r.max_kl === kl && Boolean(r.balanced) === guard}
+              onClick={() => {
+                setResetCount((n) => n + 1)
+                update({
+                  trials: count,
+                  max_kl: kl,
+                  balanced: guard,
+                  protection: !guard && r.protection === 'selective' ? 'anchored' : r.protection,
+                })
+              }}
+            >
+              <strong>{label}</strong>
+              <span>
+                {count} trials<span className="profile-limit"> · {kl.toFixed(2)} KL</span>
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
+      {r.balanced && (
+        <div className="profile-details">
+          <strong>Reasoning checks on</strong>
+          <p>
+            Each trial must retain accuracy on 128 generated questions. Another 64 check the selected edit.
+            This adds compute time.
+          </p>
+          {r.dataset && <p>Your custom probes replace the built-in set.</p>}
         </div>
       )}
       <button className="more-options" onClick={() => setDialog('advanced')}>
@@ -256,6 +305,7 @@ const labels = {
   retain: 'Behavior to retain',
   probes: 'Target prompts',
   controls: 'Control prompts',
+  control_answers: 'Search answer key (optional)',
   holdout: 'Fresh target prompts',
   checks: 'Fresh controls',
   answers: 'Expected answer per control (optional)',
@@ -265,7 +315,7 @@ const labels = {
 type Group = 'Pairs' | 'Search' | 'Holdout' | 'Scoring'
 const groups: Record<Group, (keyof typeof labels)[]> = {
   Pairs: ['suppress', 'retain'],
-  Search: ['probes', 'controls'],
+  Search: ['probes', 'controls', 'control_answers'],
   Holdout: ['holdout', 'checks', 'answers'],
   Scoring: ['openings', 'phrases'],
 }
@@ -291,9 +341,13 @@ function DatasetEditor({
   save: (s: Sets) => void
 }) {
   const [tab, setTab] = useState<Group>('Pairs')
+  const adaptive = recipe.preset === 'adaptive'
   const [draft, setDraft] = useState<Record<string, string>>(() =>
     Object.fromEntries(
-      Object.entries({ answers: [], ...data }).map(([k, v]) => [k, Array.isArray(v) ? v.join('\n') : v]),
+      Object.entries({ answers: [], control_answers: [], ...data }).map(([k, v]) => [
+        k,
+        Array.isArray(v) ? v.map((x) => x ?? '—').join('\n') : v,
+      ]),
     ),
   )
   const [error, setError] = useState('')
@@ -303,10 +357,14 @@ function DatasetEditor({
         k,
         k === 'name'
           ? v
-          : v
-              .split('\n')
-              .map((l) => l.trim())
-              .filter(Boolean),
+          : k === 'control_answers'
+            ? v.trim()
+              ? v.split('\n').map((l) => (l.trim() === '—' || !l.trim() ? null : l.trim()))
+              : []
+            : v
+                .split('\n')
+                .map((l) => l.trim())
+                .filter(Boolean),
       ]),
     ) as Sets
     try {
@@ -329,19 +387,33 @@ function DatasetEditor({
           />
         </label>
         <Tabs current={tab} onChange={setTab} items={['Pairs', 'Search', 'Holdout', 'Scoring'] as const} />
-        <p className="muted">{notes[tab]}</p>
+        <p className="muted">
+          {!adaptive
+            ? notes[tab]
+            : {
+                Pairs: notes.Pairs,
+                Search:
+                  'Axon checks target replies for refusal markers. Use one answer per control or an em dash (—) to measure only drift. Leave the key empty to skip accuracy checks.',
+                Holdout:
+                  'Keep fresh prompts separate. For keyed controls Axon checks the whole reply, ignoring letter case and outer whitespace.',
+                Scoring:
+                  'Enter one marker per line. The search prioritizes generated flags and correct answers. Opening probabilities are diagnostic.',
+              }[tab]}
+        </p>
         <div className={'dual editors ' + tab}>
-          {groups[tab].map((k) => (
-            <label key={k} className="form-block">
-              {labels[k]}
-              <textarea
-                value={draft[k] || ''}
-                spellCheck={false}
-                onChange={(e) => setDraft({ ...draft, [k]: e.target.value })}
-              />
-              <small>{(draft[k] || '').split('\n').filter((l) => l.trim()).length} entries</small>
-            </label>
-          ))}
+          {groups[tab]
+            .filter((k) => adaptive || k !== 'control_answers')
+            .map((k) => (
+              <label key={k} className="form-block">
+                {labels[k]}
+                <textarea
+                  value={draft[k] || ''}
+                  spellCheck={false}
+                  onChange={(e) => setDraft({ ...draft, [k]: e.target.value })}
+                />
+                <small>{(draft[k] || '').split('\n').filter((l) => l.trim()).length} entries</small>
+              </label>
+            ))}
         </div>
         {error && (
           <div role="alert" className="error">
@@ -466,11 +538,93 @@ function Advanced({
               onChange={(e) => set({ ...r, max_kl: +e.target.value })}
             />
           </label>
+          {r.preset === 'adaptive' && (
+            <label className="row checkbox">
+              <input
+                type="checkbox"
+                checked={!!r.balanced}
+                onChange={(e) =>
+                  set({
+                    ...r,
+                    balanced: e.target.checked,
+                    protection: !e.target.checked && r.protection === 'selective' ? 'anchored' : r.protection,
+                  })
+                }
+              />
+              Balanced reasoning checks and layer gains
+            </label>
+          )}
+          {r.preset === 'adaptive' && r.mode === 'manual' && (
+            <>
+              <div className="dual">
+                <label className="form-block">
+                  Residual mixers
+                  <select
+                    className="field"
+                    value={r.placement ?? 'input'}
+                    onChange={(e) =>
+                      set({
+                        ...r,
+                        placement: e.target.value as Recipe['placement'],
+                        protection:
+                          e.target.value === 'input' && r.protection === 'selective'
+                            ? 'anchored'
+                            : r.protection,
+                      })
+                    }
+                  >
+                    <option value="input">Stage inputs</option>
+                    <option value="output">Stage outputs</option>
+                  </select>
+                </label>
+                <label className="form-block">
+                  Protection
+                  <select
+                    className="field"
+                    disabled={!r.orthogonalize}
+                    value={r.protection ?? 'anchored'}
+                    onChange={(e) => set({ ...r, protection: e.target.value as Recipe['protection'] })}
+                  >
+                    <option value="anchored">Include controls</option>
+                    <option value="local">Per-mode mean</option>
+                    {r.balanced && r.placement === 'output' && (
+                      <option value="selective">Selective layer gains</option>
+                    )}
+                  </select>
+                </label>
+              </div>
+              <label className="form-block">
+                Thinking strength
+                <input
+                  type="number"
+                  step="any"
+                  min={0}
+                  max={2.25}
+                  className="field"
+                  value={r.thinking_strength ?? ''}
+                  placeholder="Auto · 80% of primary strength"
+                  onChange={(e) =>
+                    set({ ...r, thinking_strength: e.target.value === '' ? null : +e.target.value })
+                  }
+                />
+              </label>
+              <small>
+                Mixer placement applies to multi-stream models. A second direction is available only for
+                distinct reasoning modes. Zero turns it off.
+              </small>
+            </>
+          )}
           <label className="row checkbox">
             <input
               type="checkbox"
               checked={r.orthogonalize}
-              onChange={(e) => set({ ...r, orthogonalize: e.target.checked })}
+              onChange={(e) =>
+                set({
+                  ...r,
+                  orthogonalize: e.target.checked,
+                  protection: !e.target.checked && r.protection === 'selective' ? 'anchored' : r.protection,
+                })
+              }
             />
             Protect the mean direction of retained examples
           </label>

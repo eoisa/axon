@@ -28,6 +28,17 @@ def test_cli_input_precedence_and_stdin(call, monkeypatch, sample):
     assert call("models") == []
     mid = call("add", str(sample))["id"]
     assert call("models")[0]["id"] == mid
+    extended = call("plan", "--model", mid, "--profile", "extended")["recipe"]
+    assert extended["trials"] == 24 and extended["max_kl"] == 0.25
+    guarded = call("plan", "--model", mid, "--profile", "balanced")
+    assert guarded["recipe"]["balanced"] and guarded["work"]["choice_search_per_pass"] == 128
+    assert len(guarded["recipe"]["dataset"]["holdout"]) == 48
+    assert not extended["balanced"]
+    custom = call("plan", "--model", mid, "--profile", "extended", "--max-kl", "0.12")["recipe"]
+    assert custom["trials"] == 24 and custom["max_kl"] == 0.12
+    assert "error" in call(
+        "plan", "--model", mid, "--profile", "extended", "--preset", "refusal", code=2
+    )
     plan = call("plan", "--model", str(sample), "--mode", "manual", "--layers", "1", "2")
     assert plan["range"] == [1, 2] and plan["recipe"]["trials"] == 1
     assert call("runs") == []

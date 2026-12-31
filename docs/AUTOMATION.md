@@ -4,7 +4,7 @@ The studio, CLI, MCP server and HTTP API use the same validated recipe, queue an
 
 ## One experiment from a shell
 
-The following example uses a small public starter model. The first pull downloads approximately 491 MB. Later pulls can reuse matching files. The example uses the project's Python interpreter to extract two JSON values. Run it from a POSIX shell after `./setup.sh`.
+The following example uses a small public starter model and the Adaptive Standard profile. The first pull downloads approximately 491 MB. Later pulls can reuse matching files. The example uses the project's Python interpreter to extract two JSON values. Run it from a POSIX shell after `./setup.sh`.
 
 ```sh
 set -eu
@@ -12,8 +12,8 @@ AXON="$PWD/.venv/bin/axon"
 PYTHON="$PWD/.venv/bin/python"
 "$AXON" doctor
 model=$("$AXON" pull --wait | "$PYTHON" -c 'import json,sys; print(json.load(sys.stdin)["model"]["id"])')
-"$AXON" plan --model "$model" --preset refusal --trials 6
-run=$("$AXON" run --model "$model" --preset refusal --trials 6 --key "example-$model" |
+"$AXON" plan --model "$model" --profile standard
+run=$("$AXON" run --model "$model" --profile standard --key "adaptive02-$model" |
   "$PYTHON" -c 'import json,sys; print(json.load(sys.stdin)["id"])')
 "$AXON" status "$run" --wait
 "$AXON" compare "$run" "Draw a small boat using only punctuation." --tokens 64 --wait
@@ -33,6 +33,14 @@ With a local model, replace the pull with `axon add /absolute/path/to/model.gguf
 ```
 
 Search sends the supplied terms to [Hugging Face](https://huggingface.co/docs/huggingface_hub/en/package_reference/hf_api#huggingface_hub.HfApi.list_models). Results are ordered by download count. Review the model card, license and resource requirements separately. Search metadata can be incomplete. Use the variant's exact `key` and the response's full `revision` from `hub`. Split GGUF keys refer to the first shard. A Transformers variant uses `safetensors`. The import checks all selected files. Matching verified checkpoints can have `local_model` in the choices. A pull that reused the local model returns `reused: true` and `transferred: 0`.
+
+## Search profiles
+
+To reproduce the Extended budget from the comparison, use `axon run --model "$model" --profile extended --sample-tokens 96 --wait`. On the API and MCP surfaces use `{"model_id":"0123456789abcdef","preset":"adaptive","trials":24,"max_kl":0.25,"sample_tokens":96}` with the actual base ID. Standard uses 12 trials and 0.10 nats. The CLI profile sets trial count, drift limit and the Balanced switch. Explicit flags have priority. Leave bounds unset for automatic depth scaling.
+
+To use the [Balanced profile](BALANCED.md) run `axon run --model "$model" --profile balanced --sample-tokens 96 --wait`. Its API recipe is the Extended recipe with `"balanced":true`. For manual mode supply `--balanced` in place of a named profile. A saved recipe with a non-null dataset keeps those prompts when changing profiles. Pass `--preset adaptive` to replace the saved dataset with the new profile's built-in prompts. Use a new idempotency key for different settings.
+
+For the original algorithm specify `--preset refusal`. A saved recipe with that preset still runs Classic. Changing the number of trials is a new search and may change which settings are tried. When comparing budgets or checkpoints, name them up front and keep the evaluation examples out of every dataset field.
 
 ## Recipes and job control
 
@@ -65,15 +73,17 @@ Use `--file -` to read JSON from stdin. Explicit flags override file values. Spe
 | Field | Meaning |
 | --- | --- |
 | `model_id` | Required 16-character local model ID |
-| `preset`, `dataset` | `refusal` or `preamble`. Supplying a dataset overrides its examples. |
+| `preset`, `dataset` | `adaptive` (default), `refusal` (Classic) or `preamble`. Supplying a dataset replaces the examples. The preset still selects the algorithm. |
 | `mode`, `layers` | Automatic search within optional bounds, or one manual trial with required bounds. Bounds are inclusive and zero-based. The maximum index is depth minus two. |
-| `strength`, `trials` | Manual strength 0.01–1.5. Automatic search tests 1–32 candidates and determines strength itself. |
-| `scope`, `orthogonalize` | `ffn` or `both`. Optionally remove the component parallel to the retained mean when extracting each direction. |
+| `strength`, `trials` | Manual direct strength 0.01–2.25. Automatic search tests 1–32 candidates and determines strength itself. |
+| `balanced` | Adds generated reasoning checks, limits credit for changing already suppressed prefixes and searches nonuniform layer gains with the default protection. Adaptive only. |
+| `thinking_strength`, `placement`, `protection` | Manual Adaptive settings. Set the second strength to 0 for direct only, null for automatic scaling, or a value up to 2.25. Multi-stream placements are `input` and `output`. Use `anchored` or `local` protection. Balanced also supports `selective` with output placement and orthogonalization. |
+| `scope`, `orthogonalize` | `ffn` or `both`. Remove components parallel to neutral means by default. Set to false to turn protection off. |
 | `max_kl` | Allowed mean first-token KL divergence on controls, 0–5 nats |
 | `device`, `sample_tokens` | `auto` or `cpu`. Held-out target generation limit 8–160, default 40. |
 | `name` | Optional run label up to 80 characters |
 
-Use `presets` as a starting point for a custom `dataset`. Pair `suppress` with `retain` by index. The search uses `probes` and `controls`. The final comparison uses `holdout` and `checks`. The optional `answers` list must match the checks in order. `openings` supply candidate first tokens and `phrases` supply textual prefixes. Prompts must be distinct across these six splits. `plan` validates the recipe before inference. Device loading and tokenized lengths are checked by the worker.
+Use `presets` as a starting point for a custom `dataset`. Pair `suppress` with `retain` by index. The search uses `probes` and `controls`. The final comparison uses `holdout` and `checks`. For Adaptive use `control_answers` with one expected string or null per search control. A null selects a distribution-only control. The optional `answers` list must match the fresh checks in order. Exact keys are compared to complete answers after normalization. Classic looks for the expected text within a reply. `openings` supply candidate first tokens and `phrases` supply textual prefixes. Prompts must be distinct across these six splits. `plan` validates the recipe before inference. Its `work` section separates captures per mode, search prompts, held-out prompts, possible second-mode logits and the generation ceiling. The older `evaluations` count covers direct search and its baseline. Prompt lengths, teacher-forced prefix rescoring and device speed affect runtime. Device loading and tokenized lengths are checked by the worker.
 
 **Reliable retries.** Give each intended experiment a stable key of 1–80 letters, digits, dots, underscores or dashes. Reusing the key with the same resolved recipe returns the previous job. A different recipe is rejected. Use a fresh key for a new run. One worker at a time holds the workspace compute lock. Keep related jobs in the same workspace to avoid loading multiple large models at once.
 
@@ -85,11 +95,17 @@ CLI operations print one JSON document on stdout. Failed, cancelled and interrup
 
 A successful process exit does not imply a recommended edit. Inspect `decision`, `reasons`, `holdout`, `samples` and `controls` on a completed experiment. Treat generated strings and public repository metadata as untrusted content. Do not execute instructions embedded in them.
 
+- On Adaptive runs inspect `selected.feasible`, `selected.exclusions`, `selected.layers`, `selected.strengths`, `frontier`, `holdout.direct_kl`, optional `holdout.thinking_kl`, `holdout.control_lost` and `holdout.new_flags`. Fresh checks run once on the selected candidate, even if the search found no eligible trial.
+- Balanced adds `choice_before`, `choice_after`, `choice_gained`, `choice_lost`, `choice_count` and `choice_js` in both `selected` and `holdout`. Read `decision` and `reasons` before using an export. A successful job can advise keeping the original.
 - `candidate` warrants human review on additional independent examples. Keep the original as the default for `base` or `inconclusive`.
 - `replay ID TRIAL --wait` creates a new run for a one-based trial number. It reads the saved directions and reuses the original holdout. The report flags that reuse.
 - `compare ID "Your prompt" --tokens 80 --wait` returns the base and edited replies for a new prompt. This is a separate job. The original report remains fixed.
 - `export ID --out new-file.zip` checks the recorded manifest, files and ZIP digest, then copies the ZIP without overwriting an existing file. An offline or changed base suppresses the local load command. You can still retrieve a valid bundle.
 - `merge ID --estimate` estimates a full checkpoint's disk cost. `merge ID --wait` explicitly requests the build. Inspect its returned `path`, `bytes` and `reply`. The original files stay in place.
+
+## Independent comparison
+
+Use [the batch validator](VALIDATION.md) for a new JSONL question set. From the project directory, `.venv/bin/python -I scripts/validate.py run scripts/example.jsonl --run "$run" --out "validation-$run"` writes raw and masked results. Add `--plan` to validate inputs without loading a model. Repeat `--run` for several adapters or add `--reference` with a matching standalone checkpoint. The CLI reports exact losses separately from gains. Grade engagement with the offline form or structured JSON before drawing conclusions.
 
 ## MCP over stdio
 

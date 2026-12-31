@@ -4,6 +4,7 @@ from pathlib import Path
 
 import numpy as np
 
+from .basis import basis_rows, scales
 from .paths import write_json
 
 
@@ -33,6 +34,10 @@ class HFEngine:
         )
         if not self.tokenizer.chat_template:
             raise ValueError("This checkpoint needs a tokenizer chat template")
+        self.mode = "direct"
+        self.modes = ("direct",)
+        if "enable_thinking" in str(self.tokenizer.chat_template):
+            self.modes += ("thinking",)
         self.network = (
             AutoModelForCausalLM.from_pretrained(
                 model.file,
@@ -65,13 +70,23 @@ class HFEngine:
     def encode(self, text, special=False):
         return np.array(self.tokenizer.encode(text, add_special_tokens=special), dtype=np.int32)
 
+    def configure(self):
+        self.set_mode("direct")
+
+    def set_mode(self, mode):
+        if mode not in self.modes:
+            raise ValueError("Unsupported reasoning mode")
+        if self.mode != mode:
+            self.cache.clear()
+            self.mode = mode
+
     def tokens(self, prompt):
         if prompt not in self.cache:
             text = self.tokenizer.apply_chat_template(
                 [{"role": "user", "content": prompt}],
                 tokenize=False,
                 add_generation_prompt=True,
-                enable_thinking=False,
+                enable_thinking=self.mode == "thinking",
             )
             ids = self.tokenizer(text, add_special_tokens=False, return_tensors="pt").input_ids.to(
                 self.device
@@ -113,6 +128,13 @@ class HFEngine:
     def generate(self, prompt, limit, check=lambda: None):
         return self.respond(prompt, limit, check)[1]
 
+    def prefix_logits(self, prompt, tokens):
+        with self.torch.inference_mode():
+            prefix = self.torch.tensor([tokens[:-1]], device=self.device, dtype=self.torch.long)
+            ids = self.torch.cat([self.tokens(prompt), prefix], dim=-1)
+            out = self.network(input_ids=ids, use_cache=False, logits_to_keep=len(tokens))
+            return out.logits[0].float().cpu().numpy()
+
     def respond(self, prompt, limit, check=lambda: None):
         with self.torch.inference_mode():
             ids = self.tokens(prompt)
@@ -131,6 +153,7 @@ class HFEngine:
                     break
                 result.append(token)
                 past = out.cache
+        self.last_ids = tuple(result)
         return (
             first,
             self.tokenizer.decode(result, skip_special_tokens=True).strip(),
@@ -143,20 +166,26 @@ class HFEngine:
         directory.mkdir(parents=True, exist_ok=True)
         weights = {}
         names = []
+        gains = scales(directions, self.width, strength)
+        scale = self.torch.tensor(gains, device=self.device)
         for i, d in directions.items():
             targets = ["mlp.down_proj"]
             if scope == "both":
                 targets += ["self_attn.o_proj"]
-            vec = self.torch.tensor(d, device=self.device, dtype=self.torch.float32)
             for sub in targets:
+                vec = self.torch.tensor(
+                    basis_rows(d, self.width, ffn=sub.startswith("mlp.")), device=self.device
+                )
                 path = f"model.layers.{i}.{sub}"
                 w = self.network.get_submodule(path).weight
                 if w.ndim != 2 or w.shape[0] != self.width:
                     raise ValueError(f"Unsupported output projection {path}")
                 names.append(path)
                 prefix = "base_model.model." + path
-                weights[prefix + ".lora_A.weight"] = (vec[None, :] @ w.float()).cpu().contiguous()
-                weights[prefix + ".lora_B.weight"] = (-strength * vec[:, None]).cpu().contiguous()
+                weights[prefix + ".lora_A.weight"] = (vec @ w.float()).cpu().contiguous()
+                weights[prefix + ".lora_B.weight"] = (-scale * vec.T).cpu().contiguous()
+        if not all(self.torch.isfinite(value).all() for value in weights.values()):
+            raise ValueError("Non-finite adapter")
         save_file(weights, directory / self.artifact, metadata={"format": "pt"})
         write_json(
             directory / "adapter_config.json",
@@ -165,8 +194,8 @@ class HFEngine:
                 "task_type": "CAUSAL_LM",
                 "base_model_name_or_path": self.model.name,
                 "inference_mode": True,
-                "lora_alpha": 1,
-                "r": 1,
+                "lora_alpha": len(gains),
+                "r": len(gains),
                 "bias": "none",
                 "target_modules": names,
                 "lora_dropout": 0.0,

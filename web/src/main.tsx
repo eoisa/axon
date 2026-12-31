@@ -101,7 +101,7 @@ function App() {
         !modal &&
         (e.metaKey || e.ctrlKey) &&
         e.key === 'Enter' &&
-        !document.querySelector('dialog[open]')
+        !document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')
       ) {
         e.preventDefault()
         start()
@@ -118,7 +118,10 @@ function App() {
       setError('The original model is missing from the library.')
       return
     }
-    const data = JSON.stringify(info?.presets[r.preset]) === JSON.stringify(r.dataset) ? undefined : r.dataset
+    const data =
+      JSON.stringify(r.balanced ? info?.balanced : info?.presets[r.preset]) === JSON.stringify(r.dataset)
+        ? undefined
+        : r.dataset
     setRecipe({ ...r, dataset: data })
     localStorage.setItem('axon.model', m.id)
     navigate('/studio')

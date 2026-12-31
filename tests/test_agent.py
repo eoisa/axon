@@ -50,7 +50,7 @@ def test_mcp_contract(starter, workspace):
             model = (await call("models"))[0]
             assert model["id"] == starter.id
             assert (await call("register_model", path=str(starter.file)))["id"] == starter.id
-            spec = {"model_id": starter.id, "trials": 2, "sample_tokens": 12}
+            spec = {"model_id": starter.id, "preset": "refusal", "trials": 2, "sample_tokens": 12}
             assert (await call("plan", recipe=spec))["calibration_pairs"] == 12
             assert await call("runs") == []
             args = {"recipe": spec, "idempotency_key": "test-run"}

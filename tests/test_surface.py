@@ -102,7 +102,7 @@ def test_native_worker_export_replay_compare(starter, request_api):
     from axon import agent
 
     original = starter.signature()
-    job = jobs.start(Recipe(model_id=starter.id, trials=3, sample_tokens=12))
+    job = jobs.start(Recipe(model_id=starter.id, preset="refusal", trials=3, sample_tokens=12))
     finished = jobs.wait(job["id"], timeout=120)
     assert finished["status"] == "completed", finished.get("error")
     assert len(finished["trials"]) == 3

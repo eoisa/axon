@@ -19,22 +19,27 @@ export type Sets = {
   retain: string[]
   probes: string[]
   controls: string[]
+  control_answers?: (string | null)[]
   holdout: string[]
   checks: string[]
   answers?: string[]
   openings: string[]
   phrases: string[]
 }
-export type Preset = 'refusal' | 'preamble'
+export type Preset = 'adaptive' | 'refusal' | 'preamble'
 export type Range = [number, number]
 export type Recipe = {
   model_id: string
   preset: Preset
+  balanced?: boolean
   dataset?: Sets
   mode: 'auto' | 'manual'
   trials: number
   layers: Range | null
   strength: number
+  thinking_strength?: number | null
+  protection?: 'local' | 'anchored' | 'selective'
+  placement?: 'input' | 'output'
   max_kl: number
   scope: 'both' | 'ffn'
   orthogonalize: boolean
@@ -55,6 +60,7 @@ export type Info = {
     transformers: boolean
   }
   presets: Record<Preset, Sets>
+  balanced: Sets
 }
 export type Trial = {
   number: number
@@ -66,6 +72,29 @@ export type Trial = {
   kl: number
   agreement: number
   feasible: boolean
+  rank?: number
+  basis?: string
+  strengths?: number[]
+  protection?: string
+  placement?: string
+  exclusions?: string[]
+  prefix_drop?: number | null
+  bounded_evidence?: number | null
+  choice_count?: number
+  choice_before?: number
+  choice_after?: number
+  choice_lost?: number
+  choice_gained?: number
+  choice_js?: number
+  brier_before?: number
+  brier_after?: number
+  direct_kl?: number
+  thinking_kl?: number
+  new_flags?: number
+  control_count?: number
+  control_lost?: number
+  control_after?: number
+  control_before?: number
   before_hits?: number
   after_hits?: number
   n?: number
@@ -99,7 +128,22 @@ export type Job = {
   trial_count: number
   trials: Trial[]
   selected?: Trial
+  edited_layers?: number[]
   preset: Preset
+  balanced?: boolean
+  modes?: string[]
+  frontier?: number[]
+  selection?: string
+  direction_sets?: Record<
+    string,
+    {
+      mode_cosine: number | null
+      split_half_cosine: number
+      writers: number
+      rank: number
+      gain_by_layer?: number[][][]
+    }
+  >
   baseline?: number
   current?: { layers: Range; strength: number }
   signal?: number[]
@@ -157,9 +201,13 @@ export async function api<T>(path: string, body?: unknown): Promise<T> {
 }
 export const defaults = (id = ''): Recipe => ({
   model_id: id,
-  preset: 'refusal',
+  preset: 'adaptive',
+  balanced: false,
+  protection: 'anchored',
+  placement: 'input',
+  thinking_strength: null,
   mode: 'auto',
-  trials: 6,
+  trials: 12,
   layers: null,
   strength: 0.6,
   max_kl: 0.1,

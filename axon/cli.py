@@ -9,7 +9,7 @@ import webbrowser
 from pathlib import Path
 
 from . import catalog, jobs, paths
-from .recipes import PRESETS, Recipe
+from .recipes import PRESETS, PROFILES, Recipe
 
 
 def parser():
@@ -36,9 +36,27 @@ def parser():
         p.add_argument("--file", type=Path, help="Recipe JSON file, or - for stdin")
         p.add_argument("--model", dest="model_id", help="ID from axon models, or local model path")
         p.add_argument("--preset", choices=list(PRESETS))
+        p.add_argument(
+            "--profile",
+            choices=list(PROFILES),
+            help="Adaptive Auto budget. Standard 12 trials at 0.10 KL, Extended and Balanced 24 at 0.25. Balanced adds a generated reasoning check. Explicit flags override these values.",
+        )
         p.add_argument("--mode", choices=["auto", "manual"])
         p.add_argument("--layers", type=int, nargs=2, metavar=("LOW", "HIGH"))
         p.add_argument("--strength", type=float)
+        p.add_argument(
+            "--thinking-strength", type=float, help="Manual second axis. Zero selects direct only"
+        )
+        p.add_argument("--placement", choices=["input", "output"], help="Manual multi-stream capture")
+        p.add_argument(
+            "--balanced",
+            action=argparse.BooleanOptionalAction,
+            default=None,
+            help="Enable generated checks and selective gain search with Adaptive",
+        )
+        p.add_argument(
+            "--protection", choices=["local", "anchored", "selective"], help="Manual neutral projection"
+        )
         p.add_argument("--trials", type=int)
         p.add_argument("--max-kl", type=float)
         p.add_argument("--scope", choices=["both", "ffn"])
@@ -128,8 +146,16 @@ def dispatch(args):
             args.model_id = catalog.register(Path(args.model_id)).id
         if args.preset:
             data.pop("dataset", None)
+            if args.preset != "adaptive":
+                data.pop("balanced", None)
+                if data.get("protection") == "selective":
+                    data.pop("protection")
+        if args.profile:
+            data.update(PROFILES[args.profile])
         data.update({k: v for k, v in vars(args).items() if k in Recipe.model_fields and v is not None})
         recipe = Recipe.model_validate(data)
+        if args.profile and (recipe.preset != "adaptive" or recipe.mode != "auto"):
+            raise ValueError("Profiles require the adaptive preset in automatic mode")
         return jobs.plan(recipe) if cmd == "plan" else jobs.start(recipe, args.key)
     if cmd == "recipe":
         return json.loads((jobs.directory(args.id) / "recipe.json").read_text())

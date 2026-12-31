@@ -1,0 +1,385 @@
+/* The camera toolbar and the inspection readout sit outside the drag surface.
+   The orange range is always independent from the layer being inspected. */
+.explorer .network {
+  display: flex;
+  flex-direction: column;
+  min-height: 318px;
+  cursor: auto;
+  touch-action: auto;
+  container-type: inline-size;
+}
+.volume {
+  flex: 1;
+  position: relative;
+  min-height: 0;
+  touch-action: none;
+  cursor: grab;
+  outline-offset: -3px;
+  border-radius: 12px;
+}
+.volume:focus-visible {
+  outline: 1px solid #ff996d;
+}
+.volume:active {
+  cursor: grabbing;
+}
+.volume canvas[hidden] {
+  display: none;
+}
+.net-help {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.net-tools,
+.net-footer,
+.camera-tabs,
+.net-zoom,
+.orbit-guide,
+.inspection,
+.layer-readout,
+.orbit-stats,
+.layer-prompt {
+  display: flex;
+  align-items: center;
+}
+.net-tools,
+.net-footer {
+  justify-content: space-between;
+  margin: 0 24px;
+  min-width: 0;
+}
+.net-tools {
+  margin-top: 17px;
+}
+.net-footer {
+  height: 43px;
+  gap: 8px;
+  flex-shrink: 0;
+  padding-bottom: 8px;
+}
+.net-tools button,
+.net-footer button {
+  font-size: 11.5px;
+  font-weight: 510;
+  color: #a6abba;
+  border-radius: 6px;
+  gap: 6px;
+}
+.camera-tabs,
+.net-zoom {
+  gap: 2px;
+  background: #0d0f149c;
+  border: 1px solid #292c35;
+  border-radius: 9px;
+  padding: 3px;
+}
+.camera-tabs button {
+  padding: 0 10px;
+  height: 27px;
+}
+.camera-tabs button:hover,
+.net-zoom button:hover:not(:disabled) {
+  background: #ffffff0b;
+  color: var(--fg);
+}
+.camera-tabs button[aria-pressed='true'] {
+  color: #ffd4c5;
+  background: #3a261f;
+  box-shadow: inset 0 0 0 1px #ff8f603d;
+}
+.camera-tabs [aria-pressed='true'] svg {
+  color: #ff966f;
+}
+.net-tools .icon-btn,
+.inspection .icon-btn {
+  height: 27px;
+  width: 27px;
+}
+.net-tools .zoom-fit {
+  font: 11.5px var(--mono);
+  letter-spacing: -0.03em;
+  color: #d4d7e0;
+  height: 27px;
+  min-width: 39px;
+}
+.orbit-stats,
+.orbit-guide,
+.inspection {
+  font-size: 11.5px;
+  line-height: 1.26;
+  gap: 6px;
+  color: #a0a6b6;
+}
+.orbit-stats {
+  font-family: var(--mono);
+  letter-spacing: -0.03em;
+  white-space: nowrap;
+}
+.orbit-stats b {
+  color: #747b89;
+}
+.layer-readout {
+  gap: 9px;
+  color: #c5c9d2;
+  white-space: nowrap;
+}
+.layer-readout b {
+  font: 12px var(--mono);
+  color: #ffc4ac;
+}
+.net-strength {
+  font: 11.5px var(--mono);
+  color: #b7bdd0;
+  border-left: 1px solid #41434f;
+  padding-left: 9px;
+}
+.inspection {
+  gap: 3px;
+}
+.inspection .icon-btn {
+  color: #d3d5df;
+}
+.layer-index {
+  display: grid;
+  gap: 4px;
+  max-height: min(45vh, 340px);
+  overflow: auto;
+  padding: 3px;
+  margin: 0 -3px;
+  scrollbar-color: #3a3f4a transparent;
+}
+.layer-index button {
+  min-height: 30px;
+  background: #202229;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  font: 12px var(--mono);
+  color: #b3b8c5;
+}
+.layer-index .in-range {
+  background: #36231f;
+  color: #ffad90;
+}
+.layer-index button:last-child {
+  border: 1px dashed #737987;
+}
+.layer-index button.current,
+.layer-index button:hover,
+.layer-index button[aria-pressed='true'] {
+  background: #ffe0cc;
+  border-color: #ffe0cc;
+  color: #421806;
+}
+.layer-index button:focus-visible {
+  outline-offset: 1px;
+}
+.layer-prompt {
+  margin: 14px 0 6px;
+  justify-content: space-between;
+  font-size: 12px;
+  color: #d4d6e0;
+  font-weight: 510;
+}
+.layer-prompt span {
+  color: #a7adbb;
+  font-size: 11px;
+  font-weight: 440;
+}
+.explorer .range-track:not(.editable) {
+  cursor: crosshair;
+  touch-action: pan-y;
+}
+.explorer.expanded {
+  overflow: auto;
+}
+.explorer.expanded .network {
+  flex: 1;
+  min-height: 230px;
+  height: auto;
+}
+@container (max-width:650px) {
+  .net-tools,
+  .net-footer {
+    margin-left: 16px;
+    margin-right: 16px;
+  }
+  .orbit-guide span {
+    display: none;
+  }
+  .orbit-stats,
+  .orbit-guide {
+    font-size: 10.5px;
+  }
+  .inspection:has(.icon-btn) + .orbit-stats {
+    display: none;
+  }
+  .camera-tabs button {
+    padding: 0 8px;
+  }
+}
+@container (max-width:455px) {
+  .net-tools,
+  .net-footer {
+    margin-left: 12px;
+    margin-right: 12px;
+  }
+  .net-tools {
+    margin-top: 12px;
+  }
+  .net-footer {
+    height: 37px;
+    padding-bottom: 5px;
+  }
+  .net-tools button {
+    font-size: 11px;
+  }
+  .net-tools .zoom-fit {
+    font-size: 10px;
+    min-width: 30px;
+  }
+  .camera-tabs button {
+    padding: 0 7px;
+    gap: 4px;
+  }
+  .camera-tabs button svg {
+    display: none;
+  }
+  .inspection + .orbit-stats {
+    display: none;
+  }
+  .orbit-stats,
+  .orbit-guide {
+    font-size: 10px;
+    gap: 4px;
+  }
+}
+@container (max-width:330px) {
+  .net-tools,
+  .net-footer {
+    margin-left: 9px;
+    margin-right: 9px;
+  }
+  .camera-tabs button {
+    padding: 0 5px;
+  }
+  .net-tools .icon-btn {
+    width: 23px;
+  }
+  .net-tools button {
+    font-size: 10.5px;
+  }
+  .orbit-guide svg {
+    display: none;
+  }
+  .net-strength {
+    font-size: 10px;
+  }
+  .layer-readout {
+    gap: 5px;
+  }
+  .inspection {
+    gap: 0;
+  }
+}
+@media (max-width: 780px) {
+  .explorer .network {
+    height: clamp(245px, 54vw, 355px);
+    min-height: 245px;
+  }
+  .exp-top .view-tools .icon-btn:nth-child(2) {
+    display: inline-flex;
+  }
+  .layer-index button {
+    min-height: 33px;
+  }
+  .explorer.expanded .layer-index {
+    max-height: min(36vh, 300px);
+  }
+}
+@media (max-height: 510px) {
+  .explorer.expanded .network {
+    min-height: 174px;
+  }
+  .explorer.expanded .exp-top {
+    padding-top: 6px;
+  }
+  .explorer.expanded .net-tools {
+    margin-top: 4px;
+  }
+  .explorer.expanded .range-panel {
+    padding-top: 6px;
+    padding-bottom: 6px;
+  }
+}
+.net-tools .spin-control {
+  margin: 0 auto 0 8px;
+  min-width: 64px;
+  height: 33px;
+  padding: 0 10px;
+}
+.net-tools .spin-control:hover {
+  color: #ffd4c5;
+  background: #ffffff09;
+}
+.net-tools .spin-control[aria-pressed='true'] {
+  color: #ffb693;
+  background: #ff794216;
+}
+@container (max-width:455px) {
+  .net-tools .spin-control {
+    min-width: 28px;
+    width: 28px;
+    margin-left: 4px;
+    padding: 0;
+  }
+  .spin-control span {
+    display: none;
+  }
+}
+.model-name .source-caption {
+  font: 10px/1.4 var(--mono);
+  color: #b7bfcc;
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+}
+.trigger .source-caption {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.diagram-export {
+  display: flex;
+  align-items: center;
+  gap: 12px 16px;
+  flex-wrap: wrap;
+}
+.diagram-export p {
+  flex: 1 1 240px;
+}
+.exp-top .model-name small {
+  flex-wrap: wrap;
+  row-gap: 2px;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 520px) {
+  .trigger .source-caption {
+    white-space: normal;
+    font-size: 10px;
+  }
+}
+.layer-prompt b {
+  font-weight: 520;
+}
+.layer-prompt .pin-strength {
+  font: 11px var(--mono);
+  color: #ffb597;
+}
+@media (max-width: 380px) {
+  .layer-prompt .pin-strength {
+    font-size: 10px;
+  }
+}

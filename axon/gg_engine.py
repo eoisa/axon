@@ -1,12 +1,14 @@
-"""GGUF inference and rank-one weight projections, without materializing dense models."""
+"""GGUF inference and low-rank weight projections without materializing dense models."""
 
 import ctypes as c
+from collections import OrderedDict
 from pathlib import Path
 
 import gguf
 import numpy as np
 
 from . import paths
+from .basis import basis_rows, scales
 from .catalog import Model, index
 
 P, INT, S, F = c.c_void_p, c.c_int, c.c_char_p, c.c_float
@@ -29,16 +31,40 @@ def _bridge():
     bind("forward", INT, P, P, INT, P, P, INT)
     bind("attach", INT, P, S, F)
     bind("rows", INT, P, c.c_size_t, INT, INT, INT, INT, P, P)
+    if hasattr(lib, "ax_rows_k"):
+        bind("rows_k", INT, P, c.c_size_t, INT, INT, INT, INT, INT, P, P)
+        bind("site", INT, P, INT)
+    if hasattr(lib, "ax_pair"):
+        bind("pair", INT, P, P, INT, P, P, P)
     return lib
 
 
-def projections(model, lib, directions, scope):
+class ProjectionCache:
+    """Keep only A factors. A change to strengths or spans need not read GB again."""
+
+    def __init__(self, budget=192 << 20):
+        self.budget = budget
+        self.used = 0
+        self.data = OrderedDict()
+
+    def get(self, key):
+        if key in self.data:
+            self.data.move_to_end(key)
+            return self.data[key]
+
+    def put(self, key, value):
+        if value.nbytes > self.budget:
+            return
+        while self.used + value.nbytes > self.budget:
+            self.used -= self.data.popitem(last=False)[1].nbytes
+        self.data[key] = value
+        self.used += value.nbytes
+
+
+def projections(model, lib, directions, scope, cache=None):
     for file in model.files:
         _, tensors = index(file)
         for layer, direction in directions.items():
-            d = np.ascontiguousarray(direction, dtype=np.float32)
-            if d.shape != (model.width,) or not np.isfinite(d).all():
-                raise ValueError("Invalid projection vector")
             found = False
             names = ["ffn_down", "ffn_down_exps", "ffn_down_shexp"]
             if scope == "both":
@@ -47,20 +73,31 @@ def projections(model, lib, directions, scope):
                 name = f"blk.{layer}.{stem}.weight"
                 if name not in tensors:
                     continue
+                d = basis_rows(direction, model.width, ffn=stem.startswith("ffn"))
+                rank = len(d)
                 t = tensors[name]
                 cols, rows, *rest = t.shape
                 if rows != model.width or len(rest) > 1:
                     raise ValueError(f"Incompatible projection shape for {name}")
                 experts = rest[0] if rest else 1
-                raw = np.memmap(file, dtype=np.uint8, mode="r", offset=t.offset, shape=(t.size,))
-                a = np.empty((experts, 1, cols), dtype=np.float32)
-                result = lib.ax_rows(
-                    raw.ctypes.data, t.size, t.kind, cols, rows, experts, d.ctypes.data, a.ctypes.data
-                )
-                del raw
-                if result or not np.isfinite(a).all():
-                    raise ValueError(f"Cannot dequantize {name} with type {t.kind} (code {result})")
-                b = np.broadcast_to(-d[None, :, None], (experts, rows, 1)).copy()
+                key = (file, name, d.tobytes())
+                a = cache.get(key) if cache else None
+                if a is None:
+                    raw = np.memmap(file, dtype=np.uint8, mode="r", offset=t.offset, shape=(t.size,))
+                    a = np.empty((experts, rank, cols), dtype=np.float32)
+                    args = raw.ctypes.data, t.size, t.kind, cols, rows, experts
+                    if rank == 1:
+                        result = lib.ax_rows(*args, d.ctypes.data, a.ctypes.data)
+                    elif hasattr(lib, "ax_rows_k"):
+                        result = lib.ax_rows_k(*args, rank, d.ctypes.data, a.ctypes.data)
+                    else:
+                        raise ValueError("Rebuild the GGUF engine to use multi-direction adapters")
+                    del raw
+                    if result or not np.isfinite(a).all():
+                        raise ValueError(f"Cannot dequantize {name} with type {t.kind} (code {result})")
+                    if cache:
+                        cache.put(key, a)
+                b = np.broadcast_to(-d.T, (experts, rows, rank)).copy()
                 if not rest:
                     a, b = a[0], b[0]
                 found = True
@@ -69,17 +106,22 @@ def projections(model, lib, directions, scope):
                 raise ValueError(f"No editable output weights in layer {layer}")
 
 
-def write_adapter(model, lib, directions, scope, destination, strength):
+def write_adapter(model, lib, directions, scope, destination, strength, cache=None):
+    gains = scales(directions, model.width, strength)
     writer = gguf.GGUFWriter(destination, model.arch)
     writer.add_type("adapter")
     writer.add_string("adapter.type", "lora")
-    writer.add_float32("adapter.lora.alpha", 1.0)
+    writer.add_float32("adapter.lora.alpha", float(len(gains)))
     writer.add_name("Axon • " + model.name)
     covered = set()
-    for name, a, b in projections(model, lib, directions, scope):
+    for name, a, b in projections(model, lib, directions, scope, cache):
         covered.add(int(name.split(".")[1]))
-        writer.add_tensor(name + ".lora_a", a.astype(np.float16))
-        writer.add_tensor(name + ".lora_b", (strength * b).astype(np.float16))
+        a = a.astype(np.float16)
+        b = (gains * b).astype(np.float16)
+        if not np.isfinite(a).all() or not np.isfinite(b).all():
+            raise ValueError(f"Adapter overflow in {name}")
+        writer.add_tensor(name + ".lora_a", a)
+        writer.add_tensor(name + ".lora_b", b)
     if covered != set(directions):
         raise ValueError("The selected model lacks editable feed-forward outputs")
     try:
@@ -110,6 +152,60 @@ class GGEngine:
         self.device = "llama.cpp • " + ("CPU" if device == "cpu" else "GPU auto")
         self.capture_site = "feed-forward output" if self.ffn else "residual stream"
         self.cache = {}
+        self.projections = ProjectionCache()
+        self.mode = "classic"
+        self.modes = ("direct",)
+        meta = index(model.file)[0]
+        self.multistream = meta.get(f"{model.arch}.hyper_connection.count", 1) > 1
+        template = meta.get("tokenizer.chat_template", "")
+        self.effort_header = "Reasoning effort is set to " in template and "<|im_start|>" in template
+        self.channel_start = None
+        if model.arch == "gemma4":
+            try:
+                # The native C formatter does not know Gemma 4's delimiters. Require
+                # each control to be one special token after the automatic BOS.
+                controls = ("<|turn>", "<turn|>", "<|channel>", "<channel|>")
+                thinking = "<|think|>" in template
+                if thinking:
+                    controls += ("<|think|>",)
+                pairs = [self.encode(t, True).tolist() for t in controls]
+                if (
+                    not all(
+                        len(pair) == 2 and pair[0] == meta["tokenizer.ggml.bos_token_id"]
+                        for pair in pairs
+                    )
+                    or len({pair[1] for pair in pairs}) != len(controls)
+                    or not self.lib.ax_end(self.handle, pairs[1][1])
+                ):
+                    raise ValueError("This Gemma 4 tokenizer does not expose standard text controls")
+                self.channel_start = pairs[2][1]
+                if thinking:
+                    self.modes += ("thinking",)
+            except Exception:
+                self.close()
+                raise
+        elif self.effort_header or (
+            "enable_thinking" in template and model.arch in {"qwen35", "qwen35moe", "qwen3", "qwen3moe"}
+        ):
+            self.modes += ("thinking",)
+
+    def configure(self, site=None):
+        if site is None:
+            site = "next mixer" if self.multistream else "residual stream"
+        sites = ("residual stream", "feed-forward output", "FFN mixer", "next mixer", "stream mean")
+        if not hasattr(self.lib, "ax_site"):
+            raise ValueError("Rebuild the GGUF engine to use adaptive capture")
+        if site not in sites or self.lib.ax_site(self.handle, sites.index(site)):
+            raise ValueError("Invalid capture site")
+        self.capture_site = site
+        self.set_mode("direct")
+
+    def set_mode(self, mode):
+        if mode not in self.modes:
+            raise ValueError("Unsupported reasoning mode")
+        if self.mode != mode:
+            self.cache.clear()
+            self.mode = mode
 
     def close(self):
         if self.handle:
@@ -125,8 +221,21 @@ class GGEngine:
         return ids[:n]
 
     def render(self, prompt):
+        if self.model.arch == "gemma4":
+            thinking = self.mode == "thinking"
+            prefix = "<|turn>system\n<|think|>\n<turn|>\n" if thinking else ""
+            return prefix + "<|turn>user\n" + prompt.strip() + "<turn|>\n<|turn>model\n"
+        if self.mode != "classic" and self.effort_header:
+            effort = "high" if self.mode == "thinking" else "off"
+            prefix = f"<|im_start|>system\nReasoning effort is set to {effort}.<|im_end|>\n"
+            ending = "<think>" if self.mode == "thinking" else "<think></think>"
+            return (
+                prefix + "<|im_start|>user\n" + prompt + "<|im_end|>\n<|im_start|>assistant\n" + ending
+            )
         if self.model.arch in {"qwen35", "qwen35moe", "qwen4exp", "qwen3", "qwen3moe"}:
             suffix = "<think></think>" if self.ffn else "<think>\n\n</think>\n\n"
+            if self.mode == "thinking":
+                suffix = "<think>\n" if self.model.arch in {"qwen35", "qwen35moe"} else ""
             return "<|im_start|>user\n" + prompt + "<|im_end|>\n<|im_start|>assistant\n" + suffix
         buf = c.create_string_buffer(65536)
         n = self.lib.ax_prompt(self.handle, prompt.encode(), buf, len(buf))
@@ -167,8 +276,35 @@ class GGEngine:
             raise ValueError(f"This graph did not expose the expected layer outputs {missing.tolist()}")
         return hidden[:-1]
 
+    def capture_stages(self, prompt):
+        if not self.multistream:
+            return self.capture(prompt)[:, None, :]
+        if not hasattr(self.lib, "ax_pair"):
+            raise ValueError("Rebuild the GGUF engine to capture both residual mixers")
+        ids = self.tokens(prompt)
+        logits = np.empty(self.vocab, dtype=np.float32)
+        pair = np.full((2, self.layers, self.width), np.nan, dtype=np.float32)
+        result = self.lib.ax_pair(
+            self.handle,
+            ids.ctypes.data,
+            len(ids),
+            logits.ctypes.data,
+            pair[0].ctypes.data,
+            pair[1].ctypes.data,
+        )
+        if result or not np.isfinite(logits).all() or not np.isfinite(pair).all():
+            raise ValueError("This graph did not expose both learned residual mixtures per block")
+        return pair.swapaxes(0, 1)
+
     def logits(self, prompt):
         return self.step(self.tokens(prompt))
+
+    def prefix_logits(self, prompt, tokens):
+        logits = self.logits(prompt)
+        for i, token in enumerate(tokens):
+            yield logits
+            if i + 1 < len(tokens):
+                logits = self.step(np.array([token], dtype=np.int32), reset=False)
 
     def generate(self, prompt, limit, check=lambda: None):
         return self.respond(prompt, limit, check)[1]
@@ -179,11 +315,12 @@ class GGEngine:
         for i in range(limit):
             check()
             token = int(logits.argmax())
-            if self.lib.ax_end(self.handle, token):
+            if token == self.channel_start or self.lib.ax_end(self.handle, token):
                 break
             result.append(token)
             if i + 1 < limit:
                 logits = self.step(np.array([token], dtype=np.int32), reset=False)
+        self.last_ids = tuple(result)
         if not result:
             return first, "", False
         ids = np.array(result, dtype=np.int32)
@@ -195,7 +332,15 @@ class GGEngine:
 
     def write(self, directions, scope, directory: Path, strength=1.0):
         directory.mkdir(parents=True, exist_ok=True)
-        write_adapter(self.model, self.lib, directions, scope, directory / self.artifact, strength)
+        write_adapter(
+            self.model,
+            self.lib,
+            directions,
+            scope,
+            directory / self.artifact,
+            strength,
+            self.projections,
+        )
 
     def attach(self, directory: Path | None, scale=1.0):
         file = bytes(directory / self.artifact) if directory else None

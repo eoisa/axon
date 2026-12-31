@@ -17,13 +17,18 @@ def matrix(file, t):
 
 
 @pytest.mark.skipif(not paths.BRIDGE.is_file(), reason="Native engine optional")
-def test_merge_keeps_original_and_applies_persisted_factors(sample, tmp_path):
+@pytest.mark.parametrize("rank", [1, 2])
+def test_merge_keeps_original_and_applies_persisted_factors(sample, tmp_path, rank):
     m = catalog.inspect(sample)
     orig = sample.read_bytes()
     d = np.arange(1, 9, dtype=np.float32)
     d /= np.linalg.norm(d)
+    if rank == 2:
+        d = np.linalg.qr(np.stack([d, np.roll(d, 1)]).T)[0].T
+    gains = [0.75, 1.3][:rank]
     adapter = tmp_path / "edit.gguf"
-    gg_engine.write_adapter(m, gg_engine._bridge(), {1: d}, "both", adapter, 0.75)
+    gg_engine.write_adapter(m, gg_engine._bridge(), {1: d}, "both", adapter, gains)
+    assert catalog.index(adapter)[0]["adapter.lora.alpha"] == rank
     out = tmp_path / "out"
     out.mkdir()
     mods = merge.adapter_tensors(adapter)
@@ -41,12 +46,17 @@ def test_merge_keeps_original_and_applies_persisted_factors(sample, tmp_path):
         new = matrix(copied, result[name])
         if name in mods:
             a, b = (matrix(adapter, t).astype("f4") for t in mods[name])
+            expected_a = np.atleast_2d(d) @ old.astype("f4")
+            expected_b = np.broadcast_to(-np.atleast_2d(d).T * gains, b.shape)
+            np.testing.assert_allclose(a, expected_a, atol=2e-4, rtol=6e-4)
+            np.testing.assert_allclose(b, expected_b, atol=2e-4, rtol=6e-4)
             np.testing.assert_array_equal(new, (old.astype("f4") + b @ a).astype(new.dtype))
         else:
             assert old.tobytes() == new.tobytes()
 
 
-def test_hf_merge_only_includes_checkpoint_files(tmp_path):
+@pytest.mark.parametrize("rank", [1, 2])
+def test_hf_merge_only_includes_checkpoint_files(tmp_path, rank):
     torch = pytest.importorskip("torch")
     from safetensors.torch import load_file, save_file
 
@@ -65,8 +75,8 @@ def test_hf_merge_only_includes_checkpoint_files(tmp_path):
     adapter = tmp_path / "edit.safetensors"
     save_file(
         {
-            "base_model.model." + key + ".lora_A.weight": torch.ones(1, 4),
-            "base_model.model." + key + ".lora_B.weight": torch.ones(4, 1),
+            "base_model.model." + key + ".lora_A.weight": torch.ones(rank, 4),
+            "base_model.model." + key + ".lora_B.weight": torch.ones(4, rank),
         },
         adapter,
     )
@@ -76,5 +86,5 @@ def test_hf_merge_only_includes_checkpoint_files(tmp_path):
     assert {p.name for p in out.iterdir()} == {"config.json", "tokenizer.json", "model.safetensors"}
     merged = load_file(out / "model.safetensors")
     assert torch.equal(merged["unchanged"], weights)
-    assert torch.equal(merged[key + ".weight"], weights + 1)
+    assert torch.equal(merged[key + ".weight"], weights + rank)
     assert torch.equal(load_file(base / "model.safetensors")[key + ".weight"], weights)

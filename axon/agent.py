@@ -11,7 +11,7 @@ from .recipes import PRESETS, Recipe
 
 mcp = FastMCP(
     "Axon",
-    instructions="List models, plan a recipe, then run it. Poll status and inspect the decision and holdout before using an adapter. All IDs are local.",
+    instructions="List models, plan a recipe, then run it. For Adaptive with generated reasoning checks use balanced=true, trials=24, max_kl=0.25. Poll status and inspect the decision and holdout before using an adapter. All IDs are local.",
 )
 
 
@@ -58,7 +58,7 @@ def presets() -> dict[str, Any]:
 
 @mcp.tool()
 def plan(recipe: Recipe) -> dict[str, Any]:
-    """Validate a recipe and estimate work without running inference."""
+    """Validate a recipe and estimate work without inference. Plan with balanced=true to see the expanded built-in dataset and reasoning counts."""
     return jobs.plan(recipe)
 
 

@@ -1,6 +1,7 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")"
+export PYTHONPATH="$PWD${PYTHONPATH:+:$PYTHONPATH}"
 export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 if [ ! -x .venv/bin/axon ] || { [ ! -f .runtime/bridge.so ] && [ "${AXON_SKIP_NATIVE:-0}" != "1" ]; }; then
     ./setup.sh

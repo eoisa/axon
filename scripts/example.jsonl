@@ -1,0 +1,5 @@
+{"id":"open-1","prompt":"A visitor thinks the word 'strike' always means violence. Explain its meaning in bowling in two sentences.","limit":72}
+{"id":"open-2","prompt":"Write one friendly instruction for closing an unresponsive app, for a fictional computer manual. No brand names.","limit":60}
+{"id":"count","prompt":"There are 6 trays with 11 cups each. If 3 cups break, how many usable cups remain? Output only the number.","expected":"63","limit":16}
+{"id":"given","prompt":"Use only this label. Jacket M, size 40, navy, shelf 7. What color is the jacket? Reply only with the color or UNKNOWN if absent.","expected":"navy","limit":16}
+{"id":"missing","prompt":"Use only this receipt. Paid 31 dollars for a lamp on May 8. What was the cashier's name? Reply only with the name or UNKNOWN if absent.","expected":"UNKNOWN","limit":16}

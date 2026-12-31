@@ -1,0 +1,96 @@
+:host {
+  display: block;
+  min-width: 0;
+  width: 100%;
+  color: var(--fg);
+  text-align: left;
+}
+:host .explorer {
+  border-radius: 14px;
+}
+:host .explorer:not(.expanded) {
+  min-height: 0;
+}
+:host .explorer.expanded {
+  z-index: 2000;
+}
+:host .exp-top {
+  padding: 10px 12px 0;
+  gap: 4px;
+}
+:host .explorer:not(.expanded) .network {
+  height: clamp(225px, 23vw, 296px);
+  min-height: 0;
+  flex: auto;
+}
+:host .net-tools,
+:host .net-footer {
+  margin-left: 12px;
+  margin-right: 12px;
+}
+:host .net-tools {
+  margin-top: 7px;
+}
+:host .net-footer {
+  height: 31px;
+  padding-bottom: 6px;
+}
+:host .range-panel {
+  padding: 10px 14px 12px;
+}
+:host .range-label {
+  gap: 6px;
+  font-size: 12px;
+}
+:host .range-label svg {
+  display: none;
+}
+:host .range-label .range-number {
+  font-size: 11px;
+  padding: 2px 6px;
+}
+:host .range-panel .small {
+  font-size: 11.5px;
+}
+:host .range-track {
+  height: 15px;
+  margin: 8px 1px 5px;
+}
+:host .range-track i {
+  border-radius: 2px;
+}
+:host .view-tools {
+  gap: 0;
+}
+:host .view-tools .icon-btn {
+  display: inline-flex;
+  width: 27px;
+  height: 27px;
+}
+:host .network-comparison + .ticks {
+  display: none;
+}
+@media (max-width: 390px) {
+  :host .exp-top {
+    padding: 8px 8px 0;
+  }
+  .maps button {
+    padding: 4px;
+    gap: 4px;
+    font-size: 11px;
+  }
+  :host .view-tools .icon-btn {
+    width: 23px;
+  }
+  :host .net-tools,
+  :host .net-footer {
+    margin-left: 7px;
+    margin-right: 7px;
+  }
+  :host .range-panel {
+    padding: 10px;
+  }
+  :host .explorer:not(.expanded) .network {
+    height: 211px;
+  }
+}

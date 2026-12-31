@@ -26,22 +26,26 @@ def source(run_id):
 
 def adapter_tensors(path):
     meta, entries = catalog.index(path)
-    if meta.get("adapter.type") != "lora" or meta.get("adapter.lora.alpha") != 1:
-        raise ValueError("Only Axon's rank-one LoRA exports can be merged")
+    rank = meta.get("adapter.lora.alpha")
+    if meta.get("adapter.type") != "lora" or rank not in range(1, 17):
+        raise ValueError("Expected an Axon LoRA export with alpha equal to rank")
     result = {}
     for name in entries:
         if not name.endswith(".lora_a"):
             continue
         key = name.removesuffix(".lora_a")
-        a, b = entries[name], entries[key + ".lora_b"]
+        a, b = entries[name], entries.get(key + ".lora_b")
         if (
-            a.kind != 1
+            b is None
+            or a.kind != 1
             or b.kind != 1
-            or a.shape[1] != 1
-            or b.shape[0] != 1
+            or len(a.shape) not in (2, 3)
+            or len(b.shape) != len(a.shape)
+            or a.shape[1] != rank
+            or b.shape[0] != rank
             or a.shape[2:] != b.shape[2:]
         ):
-            raise ValueError("Expected matched FP16 rank-one factors")
+            raise ValueError("Expected matched FP16 factors with alpha equal to rank")
         result[key] = (a, b)
     if len(result) * 2 != len(entries) or not result:
         raise ValueError("Incomplete adapter")
@@ -114,8 +118,8 @@ def merge_rows(source_file, dest, base, target, factors, adapter, report):
         ).astype(np.float32)
         for t in factors
     )
-    a = a.reshape(experts, 1, cols)
-    b = b.reshape(experts, rows, 1)
+    a = a.reshape(experts, -1, cols)
+    b = b.reshape(experts, rows, -1)
     stride = base.size // (experts * rows)
     step = max(1, (2**21) // cols)
     for expert in range(experts):
@@ -125,7 +129,7 @@ def merge_rows(source_file, dest, base, target, factors, adapter, report):
             weights = gguf.dequantize(raw, gguf.GGMLQuantizationType(base.kind)).astype(
                 np.float32, copy=False
             )
-            merged = weights + b[expert, first : first + count] * a[expert]
+            merged = weights + b[expert, first : first + count] @ a[expert]
             data = merged.astype("<f4" if target.kind == 0 else "<f2", copy=False)
             if not np.isfinite(data).all():
                 raise ValueError("The merged tensor overflowed. Use the adapter instead")
@@ -186,15 +190,17 @@ def write_hf(model, adapter, out, report):
                 if a is not None:
                     b = updates.pop(path + ".lora_B.weight")
                     if (
-                        b.shape[1] != 1
-                        or a.shape[0] != 1
+                        a.ndim != 2
+                        or b.ndim != 2
+                        or b.shape[1] != a.shape[0]
+                        or not 1 <= a.shape[0] <= 16
                         or (b.shape[0], a.shape[1]) != tuple(tensor.shape)
                     ):
                         raise ValueError(f"Adapter dimension mismatch at {key}")
                     changed = torch.empty_like(tensor)
                     for i in range(0, tensor.shape[0], 256):
                         sl = slice(i, i + 256)
-                        changed[sl] = tensor[sl].float() + b[sl] * a
+                        changed[sl] = tensor[sl].float() + b[sl] @ a
                         if not torch.isfinite(changed[sl]).all():
                             raise ValueError("Non-finite result when merging")
                         report(0)
