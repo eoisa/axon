@@ -26,3 +26,6 @@ test-results/
 *-trace*.json
 /*trace.html
 /*trace.json
+/network-check*.json
+/replay*.html
+/replay*.json

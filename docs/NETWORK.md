@@ -46,6 +46,8 @@ Axon runs one local greedy generation. **Auto** input uses the chat format where
 
 **Prompt processing** runs as a batch. It can return block readings for many positions but predicts the next token only at the last input. Each subsequent decode pass consumes the previous choice and predicts one more token. A final stop token or a choice at the prediction limit may never be fed back. The input count can therefore differ from the prompt length plus the number of predictions.
 
+**Blank cells during the prompt can be expected.** In the tested Qwen4 GGUF, the last block returns only the final prompt position. In the tested Gemma 4 E4B GGUF, the [pinned runtime](https://github.com/ggml-org/llama.cpp/blob/b13810/src/models/gemma4.cpp#L223-L253) can drop earlier prompt rows before the first block with shared key/value storage. On that checkpoint this affected the final 18 blocks. Each of those blocks still returned a reading for every next-token prediction. Axon leaves unavailable cells blank.
+
 The browser receives completed passes as they happen. A fast model can complete several predictions in one browser frame. Every recorded position remains selectable. Playback speed changes replay only. A prompt batch has one elapsed time. The timeline does not assign invented times to individual layers, operations or GPU kernels.
 
 | Reading | Meaning |
@@ -87,6 +89,33 @@ Live uses a separate local process. One trace at a time shares the workspace com
 **Auto** observation uses the optional retained observer when installed on Apple Silicon. It extends the lifetime of selected tensors until a pass finishes. This can use more memory. The synchronous observer requests readings during execution and can run more slowly. Both run outside the ordinary editor. The Transformers observer uses module hooks. Select CPU to diagnose device-specific issues. On heavily loaded machines, set `AXON_THREADS` to an integer from 1 to 128 to control the GGUF thread budget across both traced and ordinary inference.
 
 A request allows 1,500 prompt characters, 256 formatted input tokens and 1–192 predictions subject to the model context. Full residuals are optional and bounded to 2.3 million values in the prompt batch and 5,242,880 across the requested trace. The worker limits each event to under 24 MiB and the recording stream to 64 MiB. If necessary, shorten the prompt or disable full residuals or graph capture.
+
+## Check a new model
+
+Use the [compatibility checker](../scripts/check_network.py) before trusting a trace on a new checkpoint or device. Run these commands from the Axon checkout. The checker uses local registrations in the current workspace and runs independently of the Studio server.
+
+```sh
+.venv/bin/axon models
+.venv/bin/python -I scripts/check_network.py --model MODEL_ID
+.venv/bin/python -I scripts/check_network.py --all > network-check.json
+```
+
+Choose a 16-character ID from the first command. Repeat `--model` for several checkpoints or use `--all` to check the library sequentially. Add `--run RUN_ID` for each saved adapter to include. Only load models you trust. Use `--device cpu` to compare with CPU execution. On Apple Silicon with both GGUF observers installed, add `--paired` to repeat each GGUF test with both methods. This checks the selected token IDs, score digests, block readings and complete selected vectors for exact agreement between observers. Transformers uses hooks once.
+
+Each test uses the same short question, up to 12 predictions and one full residual from the middle block. Set `--tokens` or `--layer` to change those choices. The script verifies each trace against a fresh ordinary run, recomputes the channel, peak and RMS from each vector, checks execution links and confirms coverage totals. Full graph capture and a second pass add time and memory. One profile uses two model loads. A paired test uses four loads in sequence.
+
+The report on standard output contains local IDs, dimensions, timings and counts. Progress goes to standard error. The report excludes model paths, token IDs, scores, vectors and generated text. Check the report before sharing. `by_layer` and `routed_by_layer` count measured input positions for each block. A low final-layer count can occur when the runtime only needs the last prompt position. `capture_ms` excludes loading and the ordinary pass. `wall_ms` includes the queue, loading, checking and verification.
+
+| Result | Interpretation |
+| --- | --- |
+| `match` | All output checks passed, the scheduled or module graph was available on every prediction, and each layer and the selected vector had at least as many readings as predictions. |
+| `partial` | Output checks passed but some graph, block or vector coverage was insufficient. |
+| `different` | Traced output changed or the paired readings disagreed. Inspect each profile and `first_difference`. |
+| `unavailable` | The ordinary reference could not be verified. |
+| `inspection_only` | The model can be indexed but does not qualify for live inference. |
+| `error` | Inference, graph validation or another consistency check failed. |
+
+The process exits with 0 when all requested live checks match. In a library scan, inspection-only entries are listed separately. It exits with 1 for any failed or partial check or if nothing matched, and 2 for an invalid invocation or missing selection. A passing run covers that input and configuration only. It does not evaluate answer quality.
 
 ## Programmatic access
 

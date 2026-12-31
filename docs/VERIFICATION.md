@@ -4,7 +4,7 @@ The 0.3 and 0.4 checks ran on 30 and 31 December 2026 on an Apple M5 Max with 64
 
 ## Axon 0.4
 
-The 31 December release passed 107 backend tests with both engines available and 26 browser tests. The browser checks include sharing the camera and layer between modes, keeping the edit range independent, inspecting graph dependencies, token alignment, comparison boundaries, narrow screens, keyboard shortcuts, software rendering and reopening exported HTML without the server.
+The 31 December release passed 112 backend tests with both engines available and 26 browser tests. The backend suite reported one Starlette test client deprecation warning about HTTPX. The browser checks include sharing the camera and layer between modes, keeping the edit range independent, inspecting graph dependencies, token alignment, comparison boundaries, narrow screens, keyboard shortcuts, software rendering and reopening exported HTML without the server.
 
 A fresh checkout in a directory with a space rebuilt both observers using the checksum-verified local archives and `./setup.sh --fast`. The built interface and both offline viewers were byte-identical after `npm ci` and `npm run build`. CLI checks registered a local starter, read layer 5 and a 2-by-4 weight window, verified traces in both observation modes and exported HTML and redacted JSON without adding a run to history.
 
@@ -12,7 +12,7 @@ A fresh checkout in a directory with a space rebuilt both observers using the ch
 
 The local test set covered ten checkpoints across nine GGUF models and one Transformers directory. The set includes dense attention, mixed recurrent and attention blocks, shared key/value projections and mixtures of experts. Inspection enumerated 5,309 stored tensors. Separate tests construct tiny GPT-2, Qwen3 MoE and Mixtral models offline. The router tests check actual expert IDs and weights, including normalized and unnormalized returns.
 
-With the local compute queue and `AXON_THREADS=2`, each base checkpoint and four saved adapters ran the prompt “In two short sentences, what makes an aurora green or violet? ✨” for 12 greedy predictions. Each of the 12 GGUF configurations ran once with retained observations and once with synchronous observations. Both Transformers configurations ran with hooks. Each trace used **Verify output** for an independent ordinary run in a fresh process with the same model, adapter, input and settings.
+In the first HTTP test with `AXON_THREADS=2`, each base checkpoint and four saved adapters ran the prompt “In two short sentences, what makes an aurora green or violet? ✨” for 12 greedy predictions. Each of the 12 GGUF configurations ran once with retained observations and once with synchronous observations. Both Transformers configurations ran with hooks. Each trace used **Verify output** for an independent ordinary run in a fresh process with the same model, adapter, input and settings.
 
 | Check | Result |
 | --- | --- |
@@ -22,6 +22,8 @@ With the local compute queue and `AXON_THREADS=2`, each base checkpoint and four
 | Measured block positions across all passes | 36,482 |
 | Positions with observed expert routing | 11,772 |
 | Full block vectors checked against the selected channel, peak index and RMS | 940 positions, 4,112,640 values |
+
+The larger [compatibility check](NETWORK.md#check-a-new-model) repeated the same question with the middle block and middle coordinate on all ten entries and all 20 completed adapters. With the same thread settings, all 58 traces matched their ordinary runs on 696 predictions, and both GGUF observers returned identical readings in all 28 pairs. Every prediction included a graph. The checker counted 81,378 block positions with readings, 4,590 missing positions and 27,468 positions with observed routing. It checked 2,382 full residuals containing 10,447,360 scalar values. These figures are for the larger check alone. The table above describes the earlier HTTP check with independently varied layer selections.
 
 A longer browser check on the local Qwen4 model recorded 140 distinct prediction counts during generation. The browser displayed each count from 1 through 140 in this particular run. Timing and how many updates fit in a frame depend on the machine and model. The commands shown by Agent tools for a saved adapter produced matching layer descriptions, 7-by-12 weight windows, token choices and score digests using CLI, HTTP and MCP. A separate public clone installed with the default setup and verified all 32 predictions from the quick start with synchronous capture.
 

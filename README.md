@@ -45,6 +45,8 @@ For a quick command-line check with the starter model installed, substitute the 
   --tokens 32 --focus-layer 5 --verify --save sky-trace.html
 ```
 
+To [check compatibility](docs/NETWORK.md#check-a-new-model) on your own hardware, run `.venv/bin/python -I scripts/check_network.py --model MODEL_ID`. Substitute `--all` for `--model MODEL_ID` to check every model in a trusted local library in sequence.
+
 ## Test a reversible edit
 
 ![Axon with a three-dimensional network, the editable layer range and three search profiles](docs/studio.png)
