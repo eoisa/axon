@@ -88,6 +88,6 @@ In a completed run, open **Files → Test on fresh questions**. Compare one or m
 
 ## Automation and development
 
-Open **Agent tools** for ready-to-copy commands using the current studio settings. A Balanced run from a shell is `.venv/bin/axon run --model /absolute/path/to/model.gguf --profile balanced --sample-tokens 96 --wait`. The [automation guide](docs/AUTOMATION.md) covers the JSON CLI, idempotent jobs, the local HTTP API and the stdio MCP server. See the [trace protocol](docs/NETWORK.md#programmatic-access) for streaming measurements.
+Open **Agent tools** for commands that follow your selected block, weight window or live settings. Trace examples use a sample prompt. Switch to **Edit settings** or **Stylized** for the current editing recipe. A Balanced run from a shell is `.venv/bin/axon run --model /absolute/path/to/model.gguf --profile balanced --sample-tokens 96 --wait`. The [automation guide](docs/AUTOMATION.md) covers the JSON CLI, idempotent jobs, the local HTTP API and the stdio MCP server. See the [trace protocol](docs/NETWORK.md#programmatic-access) for streaming measurements.
 
 The Python package lives under `axon/`, the native bridge under `native/` and the React/TypeScript source under `web/`. [Verification](docs/VERIFICATION.md) explains how to rebuild and run the test suites. Third-party notices for bundled interface dependencies are in [web/public/licenses](web/public/licenses). The model files, native archives and local experiment records are separate from the source distribution.

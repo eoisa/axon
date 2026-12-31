@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   ArrowDown,
   AudioLines,
@@ -13,6 +13,7 @@ import {
 import { Explorer, type ExplorerProps } from '../Explorer'
 import { api, errorText, type Model, type Job } from '../data'
 import { Loading } from '../common'
+import { ActiveNetwork, shareControls } from './agent'
 import { Activity } from './Activity'
 import { Architecture, Inventory, Legend } from './Architecture'
 import { GraphWalk } from './GraphWalk'
@@ -141,6 +142,38 @@ function Workspace({
       fresh = false
     }
   }, [load, model.id, model.layers, model.width, retry])
+  const network = useContext(ActiveNetwork)
+  const isStudio = !!rest.change && !recording
+  useEffect(() => {
+    if (!network || recording) return
+    network.current.panel = {
+      model,
+      layer,
+      mode: editor && isStudio ? 'stylized' : mode,
+      revision: view?.revision,
+      experiment: !isStudio,
+      controls: shareControls(c.settings),
+    }
+    return () => {
+      delete network.current.panel
+    }
+  }, [network, recording, model, layer, mode, editor, view?.revision, isStudio, c.settings])
+  // A hash change inside an already mounted Studio must keep the camera,
+  // prompt and recording. Local toolbar clicks use replaceState independently.
+  useEffect(() => {
+    if (!isStudio) return
+    function followLink() {
+      const match = /^#\/studio(?:\/(architecture|live|stylized))?\/?$/.exec(location.hash)
+      if (!match && location.hash) return
+      const next = match?.[1] as Mode | undefined
+      setMode(
+        next === 'live' && inspectOnly ? 'architecture' : (next ?? (readOnly ? 'architecture' : 'stylized')),
+      )
+      setEditor(false)
+    }
+    window.addEventListener('hashchange', followLink)
+    return () => window.removeEventListener('hashchange', followLink)
+  }, [isStudio, inspectOnly, readOnly])
   const activeGraph = c.current?.pass.graph
   const graph = activeGraph != null ? c.trace.graphs[activeGraph] : undefined
   const db = useMemo(() => (view && graph ? indexGraph(graph, view) : undefined), [graph, view])

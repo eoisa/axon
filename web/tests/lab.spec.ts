@@ -404,3 +404,98 @@ test('raw prompt, read-only decoder and failed verification never enable edit co
   await button(page, 'Unpin').click()
   await expect(button(page, 'Pin for comparison')).toBeDisabled()
 })
+test('deep links update an open view and agent commands reflect the model without copying a prompt', async ({
+  page,
+}) => {
+  await page.goto('/#/studio/live')
+  const prompt = page.locator('.lab-question textarea')
+  const sample = 'Keep this text in the local prompt only'
+  await prompt.fill(sample)
+  await button(page, 'Trace settings').click()
+  await page.getByLabel('Hidden coordinate', { exact: true }).fill('19')
+  await page.getByLabel('Full residual', { exact: true }).selectOption('7')
+  await page.getByLabel('Input format', { exact: true }).selectOption('raw')
+  await page.getByLabel('Execution graph', { exact: true }).uncheck()
+  await page.getByLabel('Verify output', { exact: true }).check()
+  await button(page, 'Trace settings').click()
+  await page.getByLabel('Prediction limit', { exact: true }).fill('72')
+  await page.goto('/#/studio/architecture')
+  await expect(button(page, 'Architecture')).toHaveAttribute('aria-pressed', 'true')
+  await page.getByLabel('Inspected decoder block').first().selectOption('5')
+  await expect(page.locator('.lab-name')).toContainText('blk.5.')
+  await button(page, 'Later columns').click()
+  await expect(page.locator('.lab-window-nav code')).toContainText('[0, 12]')
+  const tensor = await page.locator('.lab-name').innerText()
+  await button(page, 'Agent tools').click()
+  const modal = page.getByRole('dialog', { name: 'Agent tools' })
+  const code = modal.locator('pre')
+  await expect(code.first()).toContainText('--layer 5')
+  await expect(code.nth(1)).toContainText(tensor)
+  await expect(code.nth(1)).toContainText('--column 12')
+  await expect(code.nth(1)).toContainText('--rows 7 --columns 12')
+  await expect(modal).not.toContainText(sample)
+  await expect(modal).not.toContainText('run --file')
+  await modal.getByText('HTTP API', { exact: true }).click()
+  await expect(code.nth(1)).toContainText('column=12')
+  await expect(code.nth(1)).toContainText('revision=')
+  await page.keyboard.press('Escape')
+  await page.goBack()
+  await expect(button(page, 'Live')).toHaveAttribute('aria-pressed', 'true')
+  await expect(prompt).toHaveValue(sample)
+  await button(page, 'Agent tools').click()
+  const first = code.first()
+  await expect(first).toContainText('trace --model')
+  await expect(first).toContainText(
+    '--tokens 72 --coordinate 19 --focus-layer 7 --input-format raw --no-graph --verify --stream',
+  )
+  await expect(modal).not.toContainText(sample)
+  await modal.getByText('HTTP API', { exact: true }).click()
+  await expect(first).toContainText('"tokens":72')
+  await expect(first).toContainText('"graph":false')
+  await expect(first).toContainText('"focus_layer":7')
+  await expect(modal).not.toContainText(sample)
+  await modal.getByText('MCP', { exact: true }).click()
+  const args = JSON.parse(await code.nth(1).innerText())
+  expect(args).toMatchObject({
+    tokens: 48,
+    coordinate: 19,
+    verify: true,
+    layer: 5,
+    input_format: 'raw',
+    prompt: 'Name a planet.',
+  })
+  await expect(modal).not.toContainText(sample)
+  await page.keyboard.press('Escape')
+  await page.goto('/#/studio')
+  await expect(button(page, 'Stylized')).toHaveAttribute('aria-pressed', 'true')
+  await button(page, 'Live').click()
+  await expect(prompt).toHaveValue(sample)
+  await button(page, 'Edit settings').click()
+  await button(page, 'Agent tools').click()
+  await expect(modal).toContainText('run --file')
+  await expect(modal).not.toContainText(sample)
+})
+
+test('inspection-only checkpoints offer valid commands without editing or tracing', async ({ page }) => {
+  await page.route('**/api/v1/models', async (route) => {
+    const response = await route.fetch()
+    const model = (await response.json())[0]
+    await route.fulfill({
+      json: [{ ...model, ready: false, traceable: false, reason: 'No tokenizer available' }],
+    })
+  })
+  await page.goto('/#/studio/live')
+  await expect(button(page, 'Architecture')).toHaveAttribute('aria-pressed', 'true')
+  await expect(button(page, 'Live')).toBeDisabled()
+  await page.locator('.lab-window button').first().waitFor()
+  await button(page, 'Agent tools').click()
+  const panel = page.getByRole('dialog')
+  await expect(panel).toContainText('structure --model')
+  await expect(panel).toContainText('window --model')
+  await expect(panel).not.toContainText('trace --model')
+  await expect(panel).not.toContainText('run --file')
+  await panel.getByText('HTTP API', { exact: true }).click()
+  await expect(panel).toContainText('/structure')
+  await expect(panel).not.toContainText('/trace')
+  await expect(panel).not.toContainText('/runs')
+})

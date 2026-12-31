@@ -90,7 +90,7 @@ A request allows 1,500 prompt characters, 256 formatted input tokens and 1–192
 
 ## Programmatic access
 
-The [automation guide](AUTOMATION.md#inspect-and-trace-a-model) has CLI, HTTP and MCP examples. Use `axon models` to distinguish editing readiness (`ready`) from eligibility for a live probe (`traceable`). Unrecognized decoder stacks must pass runtime checks. Only trusted, local GGUF or safetensors checkpoints are supported. Transformers loads local safetensors with remote code disabled.
+**Agent tools** builds CLI, HTTP and MCP examples for your current model and selection, including a saved adapter when selected. The sample prompt keeps your Live text out of those examples. The [automation guide](AUTOMATION.md#inspect-and-trace-a-model) includes scripts and the MCP response limits. Use `axon models` to distinguish editing readiness (`ready`) from eligibility for a live probe (`traceable`). Unrecognized decoder stacks must pass runtime checks. Only trusted, local GGUF or safetensors checkpoints are supported. Transformers loads local safetensors with remote code disabled.
 
 A trace is an ordered stream of newline-delimited JSON objects. Consumers should check for an `end` event before treating it as complete.
 

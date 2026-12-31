@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react'
+import { ActiveNetwork } from './agent'
+import { useContext, useEffect, useMemo, useState } from 'react'
 import {
   ArrowDown,
   ArrowDownLeft,
@@ -284,6 +285,22 @@ function WeightWindow({ view, tensor }: { view: Network; tensor: Tensor }) {
       keep = false
     }
   }, [tensor, view, x, y, z])
+  const network = useContext(ActiveNetwork)
+  useEffect(() => {
+    if (!network || !tile || tile.name !== tensor.name) return
+    network.current.tile = {
+      model: view.id,
+      name: tensor.name,
+      column: x,
+      row: y,
+      plane: z,
+      rows: tile.values.length,
+      columns: tile.values[0].length,
+    }
+    return () => {
+      delete network.current.tile
+    }
+  }, [network, tile, view.id, tensor.name, x, y, z])
   const max = Math.max(1e-20, ...(tile?.values.flat().map(Math.abs) ?? []))
   const focus = tile?.values[v]?.[u]
   const move = (axis: number, to: number, limit: number) =>

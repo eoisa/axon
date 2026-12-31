@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { ArrowRight, Box, ChevronDown, CircleHelp, History, Plus, Terminal, Workflow, X } from 'lucide-react'
 import { About, AgentTools, Import, Models, RunList } from './Library'
 import { Configure } from './Configure'
 import { Results } from './Results'
 import { ModelSelect } from './Explorer'
+import { ActiveNetwork, type AgentView } from './lab/agent'
 import { NetworkStudio } from './lab/NetworkStudio'
 import {
   active,
@@ -26,6 +27,8 @@ function route() {
   return location.hash.slice(1).split('/').filter(Boolean)
 }
 function App() {
+  const network = useRef<AgentView>({})
+  const [snapshot, setSnapshot] = useState<AgentView>({})
   const [[page = 'studio', id], setPage] = useState(route)
   const [info, setInfo] = useState<Info>()
   const [models, setModels] = useState<Model[]>([]),
@@ -135,7 +138,7 @@ function App() {
     navigate('/studio')
   }
   return (
-    <>
+    <ActiveNetwork.Provider value={network}>
       <header className="top">
         <div className="wrap">
           <a className="brand" href="#/studio">
@@ -158,7 +161,14 @@ function App() {
             ))}
           </nav>
           <div className="top-actions">
-            <button className="agent-button" aria-label="Agent tools" onClick={() => setModal('agents')}>
+            <button
+              className="agent-button"
+              aria-label="Agent tools"
+              onClick={() => {
+                setSnapshot({ ...network.current })
+                setModal('agents')
+              }}
+            >
               <Terminal size={17} />
               <span>Agent tools</span>
             </button>
@@ -276,8 +286,10 @@ function App() {
       )}
       {info && modal === 'import' && <Import info={info} close={close} refresh={refresh} choose={choose} />}
       {info && modal === 'about' && <About info={info} close={close} />}
-      {info && modal === 'agents' && <AgentTools info={info} recipe={cfg} close={close} />}
-    </>
+      {info && modal === 'agents' && (
+        <AgentTools info={info} recipe={cfg} model={model} snapshot={snapshot} close={close} />
+      )}
+    </ActiveNetwork.Provider>
   )
 }
 createRoot(document.getElementById('root')!).render(<App />)

@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { networkCommands, quote, type AgentView } from './lab/agent'
 import {
   ArrowRight,
   ArrowUpRight,
@@ -456,63 +457,89 @@ export function Import({
   )
 }
 
-function quote(s: string) {
-  return "'" + s.replaceAll("'", "'\\''") + "'"
-}
-export function AgentTools({ info, recipe, close }: { info: Info; recipe: Recipe; close: () => void }) {
+export function AgentTools({
+  info,
+  recipe,
+  model,
+  snapshot,
+  close,
+}: {
+  info: Info
+  recipe: Recipe
+  model?: Model
+  snapshot: AgentView
+  close: () => void
+}) {
   const [tab, setTab] = useState<'CLI' | 'MCP' | 'HTTP API'>('CLI')
   const cli = quote(info.cli)
+  const api = location.origin + apiRoot
+  const actions = networkCommands(snapshot, model, cli, api)
   const config = JSON.stringify(recipe, null, 2)
   const map = JSON.stringify({ mcpServers: { axon: { command: info.cli, args: ['mcp'] } } }, null, 2)
   const curl =
     'curl -fsS ' +
-    location.origin +
-    apiRoot +
+    api +
     "/runs -H 'Content-Type: application/json' -H 'X-Axon: 1' -d " +
     quote(JSON.stringify(recipe))
+  function command(name: string, value: { cli: string; http: string; mcp: object }) {
+    return (
+      <>
+        <h3>
+          {tab === 'MCP'
+            ? name + ' · arguments'
+            : name === 'structure'
+              ? 'Inspect layer ' + actions?.layer
+              : name === 'trace'
+                ? 'Stream a trace'
+                : 'Read the selected weight window'}
+        </h3>
+        <CopyBox
+          text={
+            tab === 'CLI' ? value.cli : tab === 'HTTP API' ? value.http : JSON.stringify(value.mcp, null, 2)
+          }
+        />
+      </>
+    )
+  }
+  const live = actions?.trace ? (
+    <>
+      {command('trace', actions.trace)}
+      <small>
+        Replace “Name a planet.” with your own prompt. Your Live text is omitted.
+        {tab === 'MCP'
+          ? ' MCP summarizes one block for up to 48 predictions. Use the CLI or HTTP for the full recording.'
+          : tab === 'CLI'
+            ? ' Add --save my-trace.html to save an offline replay.'
+            : ' Read events through end or error.'}
+      </small>
+    </>
+  ) : actions?.canTrace ? (
+    <small>Check the prediction limit and hidden coordinate in Live to enable trace commands.</small>
+  ) : null
   return (
     <Modal title="Agent tools" close={close}>
       <div className="modal-body stack">
         <Tabs current={tab} onChange={setTab} items={['CLI', 'MCP', 'HTTP API'] as const} />
         {tab === 'CLI' ? (
-          <>
-            <p>
-              Use the current studio settings from a terminal. Use --stream with trace for one JSON event per
-              line.
-            </p>
-            <CopyBox
-              text={
-                recipe.model_id
-                  ? cli + " run --file - --wait <<'AXON_RECIPE'\n" + config + '\nAXON_RECIPE'
-                  : cli + ' models'
-              }
-            />
-            <small>Replace run with plan to validate without running inference.</small>
-            <CopyBox text={cli + ' runs'} />
-            {recipe.model_id && (
-              <>
-                <h3>Network inspection</h3>
-                <CopyBox text={cli + ' structure --model ' + recipe.model_id + ' --layer 0'} />
-                <CopyBox
-                  text={
-                    "printf '%s' 'Name a planet.' | " +
-                    cli +
-                    ' trace --model ' +
-                    recipe.model_id +
-                    ' --tokens 16 --save replay.html'
-                  }
-                />
-              </>
-            )}
-          </>
+          actions?.editing ? (
+            <>
+              <p>Use the current studio settings from a terminal.</p>
+              <CopyBox text={cli + " run --file - --wait <<'AXON_RECIPE'\n" + config + '\nAXON_RECIPE'} />
+              <small>Replace run with plan to validate without running inference.</small>
+              <CopyBox text={cli + ' runs'} />
+            </>
+          ) : !actions ? (
+            <CopyBox text={cli + ' models'} />
+          ) : null
         ) : tab === 'MCP' ? (
           <>
             <p>Paste this configuration into an MCP client that supports local stdio servers.</p>
             <CopyBox text={map} />
             <p className="muted">
-              An agent can list models, validate recipes, start jobs, compare responses and verify exports.
-              Use structure to inspect blocks, weight_window for values and trace for a live run with a layer
-              summary. The server runs only when launched by your client.
+              The server runs only when launched by your client.{' '}
+              {actions
+                ? 'Use the arguments below with the named tools.'
+                : 'Use models to list checkpoints or register_model to link a local file.'}
             </p>
           </>
         ) : (
@@ -520,26 +547,26 @@ export function AgentTools({ info, recipe, close }: { info: Info; recipe: Recipe
             <p>
               Use the loopback API while this studio is running. Write requests require the X-Axon header.
             </p>
-            <CopyBox text={recipe.model_id ? curl : 'curl -fsS ' + location.origin + apiRoot + '/models'} />
-            {recipe.model_id && (
-              <>
-                <h3>Stream a trace</h3>
-                <CopyBox
-                  text={
-                    'curl -fsSN ' +
-                    location.origin +
-                    apiRoot +
-                    "/trace -H 'Content-Type: application/json' -H 'X-Axon: 1' -d " +
-                    quote(JSON.stringify({ model_id: recipe.model_id, prompt: 'Name a planet.', tokens: 16 }))
-                  }
-                />
-              </>
-            )}
-            <a className="link" href="/openapi.json" target="_blank" rel="noreferrer">
-              Open API schema
-              <ArrowUpRight size={15} />
-            </a>
+            {actions?.editing ? (
+              <CopyBox text={curl} />
+            ) : !actions ? (
+              <CopyBox text={'curl -fsS ' + api + '/models'} />
+            ) : null}
           </>
+        )}
+        {actions && (
+          <>
+            {actions.isLive && live}
+            {command('structure', actions.inspect)}
+            {actions.window && command('weight_window', actions.window)}
+            {!actions.isLive && live}
+          </>
+        )}
+        {tab === 'HTTP API' && (
+          <a className="link" href="/openapi.json" target="_blank" rel="noreferrer">
+            Open API schema
+            <ArrowUpRight size={15} />
+          </a>
         )}
       </div>
     </Modal>

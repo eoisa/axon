@@ -39,6 +39,7 @@ export function Inference({
     if (output.current && c.cursor == null) output.current.scrollTop = output.current.scrollHeight
   }, [c.cursor, current])
   const generated = current?.prediction
+  const predictions = (generated?.step ?? 0) + 1
   const showing = s.prompt && current
   const coordValid =
     Number.isInteger(settings.coordinate) && settings.coordinate >= 0 && settings.coordinate < view.width
@@ -289,7 +290,11 @@ export function Inference({
         <div className="lab-response">
           <div className="lab-head">
             <h3>Output</h3>
-            <small>{c.at < head - 1 ? 'Prompt batch' : (generated?.step ?? 0) + 1 + ' predictions'}</small>
+            <small>
+              {c.at < head - 1
+                ? 'Prompt batch'
+                : predictions + (predictions === 1 ? ' prediction' : ' predictions')}
+            </small>
           </div>
           <div className="lab-answer" ref={output} dir="auto">
             {s.redacted
@@ -330,7 +335,8 @@ export function Inference({
       )}
       {detail && (
         <small className="lab-provenance">
-          {detail.device} · {number(detail.tokens.length)} input tokens · {detail.input_format ?? 'chat'} ·{' '}
+          {detail.device} · {number(detail.tokens.length)}{' '}
+          {detail.tokens.length === 1 ? 'input token' : 'input tokens'} · {detail.input_format ?? 'chat'} ·{' '}
           {detail.sampling}
           {detail.run_id && (
             <>
@@ -362,7 +368,9 @@ export function Transport({ capture: c }: { capture: Capture }) {
   if (!current)
     return (
       <div className="lab-transport">
-        <small>{input} formatted input tokens</small>
+        <small>
+          {input} {input === 1 ? 'formatted input token' : 'formatted input tokens'}
+        </small>
         <div className="lab-tokens">
           {s.prompt.tokens.map((t, i) => (
             <span key={i}>{tokenLabel(t)}</span>

@@ -36,6 +36,8 @@ Search sends the supplied terms to [Hugging Face](https://huggingface.co/docs/hu
 
 ## Inspect and trace a model
 
+In Studio, **Agent tools** follows the current view. Open **Architecture** for commands targeting the selected layer and displayed weight window. In **Live**, choose the source and settings first. CLI and HTTP examples carry the adapter selection, input format, prediction limit, channel, optional full residual, graph and verification settings. The examples use “Name a planet.” so your draft stays out of the copy buffer. Supply your own prompt when running the command. The MCP tab shows tool arguments for a single inspected layer and caps the prediction limit at 48. Open **Edit settings** or **Stylized** on an editable checkpoint for the experiment recipe.
+
 Use the local starter ID from the shell example. `structure` and `window` read the checkpoint without loading an inference context. Use the tensor names returned by your model. The particular name below belongs to the GGUF starter.
 
 ```sh

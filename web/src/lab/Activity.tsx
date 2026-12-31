@@ -254,7 +254,7 @@ export function Activity(props: Props) {
               </span>
             )}
             <span>
-              <b>{number(s.end.predictions)}</b> predictions
+              <b>{number(s.end.predictions)}</b> {s.end.predictions === 1 ? 'prediction' : 'predictions'}
             </span>
             <span>
               <b>{(s.end.elapsed_ms / 1000).toFixed(2)}s</b> trace

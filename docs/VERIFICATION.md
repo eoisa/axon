@@ -4,7 +4,7 @@ The 0.3 and 0.4 checks ran on 30 and 31 December 2026 on an Apple M5 Max with 64
 
 ## Axon 0.4
 
-The 31 December release passed 107 backend tests with both engines available and 24 browser tests. The browser checks include sharing the camera and layer between modes, keeping the edit range independent, inspecting graph dependencies, token alignment, comparison boundaries, narrow screens, keyboard shortcuts, software rendering and reopening exported HTML without the server.
+The 31 December release passed 107 backend tests with both engines available and 26 browser tests. The browser checks include sharing the camera and layer between modes, keeping the edit range independent, inspecting graph dependencies, token alignment, comparison boundaries, narrow screens, keyboard shortcuts, software rendering and reopening exported HTML without the server.
 
 A fresh checkout in a directory with a space rebuilt both observers using the checksum-verified local archives and `./setup.sh --fast`. The built interface and both offline viewers were byte-identical after `npm ci` and `npm run build`. CLI checks registered a local starter, read layer 5 and a 2-by-4 weight window, verified traces in both observation modes and exported HTML and redacted JSON without adding a run to history.
 
@@ -22,6 +22,8 @@ With the local compute queue and `AXON_THREADS=2`, each base checkpoint and four
 | Measured block positions across all passes | 36,482 |
 | Positions with observed expert routing | 11,772 |
 | Full block vectors checked against the selected channel, peak index and RMS | 940 positions, 4,112,640 values |
+
+A longer browser check on the local Qwen4 model recorded 140 distinct prediction counts during generation. The browser displayed each count from 1 through 140 in this particular run. Timing and how many updates fit in a frame depend on the machine and model. The commands shown by Agent tools for a saved adapter produced matching layer descriptions, 7-by-12 weight windows, token choices and score digests using CLI, HTTP and MCP. A separate public clone installed with the default setup and verified all 32 predictions from the quick start with synchronous capture.
 
 The vector check recomputed RMS in float64 using a relative tolerance of 0.000003. Counts include repeated runs, shared inputs and multiple streams. Missing values stayed missing. Closing a request while queued, loading, tokenizing, receiving a graph or receiving a step released the trace lock in each case. Comparisons across two pairs of related checkpoints hid deltas after the first differing input.
 
