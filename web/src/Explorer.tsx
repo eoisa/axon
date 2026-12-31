@@ -102,6 +102,7 @@ export type ExplorerProps = {
     tools: ReactNode
     below?: ReactNode
     projection?: Projection
+    paired?: { reference: Projection; a: string; b: string; describe: (i: number) => string }
     pinned: number
     pin: (i: number) => void
     describe?: (i: number) => string
@@ -153,6 +154,7 @@ function LayerExplorer({
   const pinned = extension?.pinned ?? localPin,
     setPinned = extension?.pin ?? setLocalPin
   const measured = !!extension?.projection
+  const pair = extension?.paired
   const focus = hover >= 0 ? hover : pinned
   const [expanded, setExpanded] = useState(false)
   const [paused, setPaused] = useState(() => matchMedia('(prefers-reduced-motion: reduce)').matches)
@@ -358,26 +360,58 @@ function LayerExplorer({
             </IconButton>
           </div>
         </div>
-        <Viewport
-          name={model.name}
-          count={n}
-          first={low}
-          last={high}
-          projection={extension?.projection}
-          signal={comparison ? undefined : signal}
-          live={live}
-          active={focus}
-          pinned={pinned}
-          pose={pose}
-          setPose={setPose}
-          spin={spin}
-          stop={() => setSpin(false)}
-          pause={measured || paused}
-          inspect={inspect}
-          hover={setHover}
-          description={description}
-          reset={reset}
-        />
+        {pair ? (
+          <div className="pair-frames">
+            {[pair.a, pair.b].map((label, i) => (
+              <div className="pair-frame" key={i}>
+                <div className="pair-label">
+                  <b>{i ? 'B' : 'A'}</b>
+                  <span title={label}>{label}</span>
+                </div>
+                <Viewport
+                  name={(i ? 'B ' : 'A ') + label}
+                  count={n}
+                  first={low}
+                  last={high}
+                  projection={i ? extension?.projection : pair.reference}
+                  live={false}
+                  active={focus}
+                  pinned={pinned}
+                  pose={pose}
+                  setPose={setPose}
+                  spin={spin && i === 0}
+                  stop={() => setSpin(false)}
+                  pause={true}
+                  inspect={inspect}
+                  hover={setHover}
+                  description={i ? description : pair.describe}
+                  reset={reset}
+                />
+              </div>
+            ))}
+          </div>
+        ) : (
+          <Viewport
+            name={model.name}
+            count={n}
+            first={low}
+            last={high}
+            projection={extension?.projection}
+            signal={comparison ? undefined : signal}
+            live={live}
+            active={focus}
+            pinned={pinned}
+            pose={pose}
+            setPose={setPose}
+            spin={spin}
+            stop={() => setSpin(false)}
+            pause={measured || paused}
+            inspect={inspect}
+            hover={setHover}
+            description={description}
+            reset={reset}
+          />
+        )}
         <div className="net-footer">
           {focus < 0 ? (
             <span className="orbit-guide">

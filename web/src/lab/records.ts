@@ -122,6 +122,9 @@ export type Step = {
   output: string
   stop: boolean
   next: Choice[]
+  forced?: Choice
+  forced_logp?: number
+  agreed?: boolean
   rows: Observation[][]
   vectors?: (string | null)[]
   heads?: Observation[][]
@@ -313,7 +316,16 @@ export function accept(s: Session, view: Network, event: Event) {
         (prompt.focus_layer != null && event.vectors?.length !== event.rows.length) ||
         (prompt.heads &&
           (event.heads?.length !== event.rows.length || event.head_sites?.length !== view.depth)) ||
-        !event.next.length
+        !event.next.length ||
+        (prompt.sampling === 'teacher_forced') !== !!event.forced ||
+        (!!event.forced &&
+          (!Number.isFinite(event.forced_logp) ||
+            event.forced_logp! > 0 ||
+            !Number.isFinite(event.forced[2]) ||
+            event.forced[2] < 0 ||
+            event.forced[2] > 1 ||
+            (!s.redacted &&
+              (event.forced[0] == null || event.agreed !== (event.forced[0] === event.next[0][0])))))
       )
         throw Error('The trace skipped a step or lost its graph')
       for (const [i, cells] of event.rows.entries()) {
@@ -346,7 +358,7 @@ export function accept(s: Session, view: Network, event: Event) {
             }))
         )
           throw Error('Invalid attention head geometry')
-        const [id, piece] = prev ? prev.next[0] : prompt.tokens[i]
+        const [id, piece] = prev ? (prev.forced ?? prev.next[0]) : prompt.tokens[i]
         s.positions.push({
           token: [id, piece],
           heads,
@@ -491,6 +503,7 @@ export function scrub(s: Session, view: Network, redacted: boolean): Recording {
         vectors: undefined,
         scores_sha256: undefined,
         next: e.next.map((v) => [null, '', v[2]] as Choice),
+        forced: e.forced ? [null, '', e.forced[2]] : undefined,
       }
     if (redacted && e.event === 'end') return { ...e, output: '', scores_sha256: undefined }
     return e

@@ -324,7 +324,8 @@ function Impact({ c }: Props) {
           <h3>Token attribution</h3>
           {a?.available && (
             <button type="button" className="link" onClick={() => c.seek(a.prefix - 1)}>
-              Prediction {a.step + 1} · {tokenLabel(c.trace.steps[a.step].next[0])}
+              Prediction {a.step + 1} ·{' '}
+              {tokenLabel(c.trace.steps[a.step].forced ?? c.trace.steps[a.step].next[0])}
             </button>
           )}
         </div>

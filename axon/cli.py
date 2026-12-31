@@ -28,6 +28,24 @@ def parser():
     register = sub.add_parser("add", help="Register a GGUF file or local Transformers path")
     register.add_argument("path", type=Path)
     sub.add_parser("runs", help="Summarize job history")
+    diff = sub.add_parser(
+        "diff", help="Compare effective weights of compatible local checkpoints or adapters"
+    )
+    diff.add_argument("--a", required=True, help="Reference model ID")
+    diff.add_argument("--b", required=True, help="Comparison model ID")
+    diff.add_argument("--run-a", help="Verified adapter for the reference")
+    diff.add_argument("--run-b", help="Verified adapter for the comparison")
+    diff.add_argument("--layer", type=int, help="Decoder block, or -1 for global weights")
+    diff.add_argument(
+        "--tensor", help="Shared tensor name. Defaults to an affected matrix when available"
+    )
+    diff.add_argument(
+        "--survey",
+        action="store_true",
+        help="Summarize exact same-source adapter norms or sampled windows across checkpoints",
+    )
+    for key, default in (("row", 0), ("column", 0), ("plane", 0), ("rows", 8), ("columns", 16)):
+        diff.add_argument("--" + key, type=int, default=default)
     for action, help_text in (
         ("structure", "Index the stored tensors and decoder blocks without inference"),
         ("window", "Read a small rectangle of actual checkpoint weights"),
@@ -73,6 +91,11 @@ def parser():
         if action == "trace":
             p.add_argument("--prompt", default="-", help="Prompt text. Defaults to stdin")
             p.add_argument("--tokens", type=int, default=48)
+            p.add_argument(
+                "--follow",
+                type=Path,
+                help="Teacher-force the path from an unredacted Axon JSON replay using the same prompt",
+            )
             p.add_argument(
                 "--input-format",
                 choices=("auto", "chat", "raw"),
@@ -208,12 +231,23 @@ async def trace_command(args, model):
     elif args.redact:
         raise ValueError("--redact applies to --save only")
     prompt = sys.stdin.read(1501) if args.prompt == "-" else args.prompt
+    control = None
+    if args.follow:
+        from .control import from_recording
+
+        if args.follow.stat().st_size > 100 * 1024**2:
+            raise ValueError("Reference file too large")
+        try:
+            control = from_recording(json.loads(args.follow.read_text()))
+        except (KeyError, AttributeError, TypeError, IndexError) as exc:
+            raise ValueError("Use a complete Axon JSON replay") from exc
     spec = tracing.Trace(
         model_id=model.id,
+        control=control,
         prompt=prompt,
         input_format=args.input_format,
         run_id=args.run,
-        tokens=args.tokens,
+        tokens=len(control.targets) if control else args.tokens,
         coordinate=args.coordinate,
         focus_layer=args.focus_layer,
         device=args.device,
@@ -240,6 +274,8 @@ async def trace_command(args, model):
             events.append(event)
         if event["event"] == "prompt":
             summary = {k: v for k, v in event.items() if k not in ("event", "tokens")}
+        if event["event"] == "step" and "forced" in event:
+            summary["matched_choices"] = summary.get("matched_choices", 0) + int(event["agreed"])
         if event["event"] in {"attention", "attribution"}:
             summary[event["event"]] = {k: v for k, v in event.items() if k not in ("event", "weights")}
         if event["event"] == "step" and "heads" in event:
@@ -358,6 +394,23 @@ def dispatch(args):
         return catalog.register(args.path).public()
     if cmd == "runs":
         return jobs.history()
+    if cmd == "diff":
+        from .contrasts import Delta, compare
+
+        return compare(
+            Delta(
+                a=dict(model_id=args.a, run_id=args.run_a),
+                b=dict(model_id=args.b, run_id=args.run_b),
+                layer=args.layer,
+                name=args.tensor,
+                row=args.row,
+                column=args.column,
+                plane=args.plane,
+                rows=args.rows,
+                columns=args.columns,
+                survey=args.survey,
+            )
+        )
     if cmd in {"structure", "window", "trace", "chat"}:
         import asyncio
 

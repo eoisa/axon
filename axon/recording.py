@@ -28,6 +28,8 @@ def recording(view, events, *, redact=False):
             item.pop("scores_sha256", None)
             if item["event"] == "step":
                 item.pop("vectors", None)
+                if "forced" in item:
+                    item["forced"] = [None, "", item["forced"][2]]
                 item["next"] = [[None, "", p] for _, _, p in item["next"]]
         clean.append(item)
     return {"schema": 1, "redacted": redact, "view": {**view, "id": "offline"}, "events": clean}

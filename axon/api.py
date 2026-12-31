@@ -10,7 +10,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import catalog, chat, hub, jobs, paths, tracing
+from . import catalog, chat, contrasts, hub, jobs, paths, tracing
 from .recipes import BALANCED, PRESETS, Recipe, Schema, Text
 from .structure import structure, window
 
@@ -128,7 +128,7 @@ def create_app():
     @app.get("/api/v1/info")
     def info():
         return {
-            "version": "0.6.0",
+            "version": "0.7.0",
             "system": catalog.system_info(),
             "presets": PRESETS,
             "balanced": BALANCED,
@@ -180,6 +180,11 @@ def create_app():
             media_type="application/x-ndjson",
             headers={"X-Accel-Buffering": "no"},
         )
+
+    @app.post("/api/v1/weights/compare")
+    def weight_differences(request: contrasts.Delta):
+        """Compare aligned decoder weights at scale one. Delta is B minus A."""
+        return contrasts.compare(request)
 
     @app.get("/api/v1/chat")
     async def chat_status():

@@ -352,6 +352,21 @@ export function Inference({
           </div>
         </form>
       )}
+      {c.reference && !c.offline && (
+        <div className="force-run">
+          <small>
+            Use the pinned prompt and feed A’s choices to this source. Its own predictions stay visible.
+          </small>
+          <button
+            type="button"
+            className="secondary"
+            disabled={busy || !coordValid}
+            onClick={() => void c.follow()}
+          >
+            Follow reference
+          </button>
+        </div>
+      )}
       {c.error && (
         <p role="alert" className="error">
           {c.error}
@@ -373,7 +388,9 @@ export function Inference({
           {s.end.verification.status === 'match'
             ? 'Verified · All ' +
               s.end.verification.compared +
-              ' score vectors and token choices match ordinary generation.'
+              (s.prompt?.sampling === 'teacher_forced'
+                ? ' score vectors and choices match an unobserved run on this reference path.'
+                : ' score vectors and token choices match ordinary generation.')
             : s.end.verification.status === 'different'
               ? 'Output mismatch' +
                 (s.end.verification.first_difference
@@ -386,7 +403,7 @@ export function Inference({
       {showing ? (
         <div className="lab-response">
           <div className="lab-head">
-            <h3>Output</h3>
+            <h3>{s.prompt?.sampling === 'teacher_forced' ? 'Reference path' : 'Output'}</h3>
             <small>
               {c.at < head - 1
                 ? 'Prompt batch'
@@ -402,8 +419,16 @@ export function Inference({
           </div>
           {generated && (
             <div className="lab-next">
+              {generated.forced && (
+                <p className="force-note">
+                  Forced {tokenLabel(generated.forced)} · {(100 * generated.forced[2]).toFixed(2)}% ·{' '}
+                  {generated.agreed ? 'greedy match' : 'greedy choice differs'}
+                </p>
+              )}
               <div className="lab-head">
-                <small>{generated.stop ? 'Stop token' : 'Next token'}</small>
+                <small>
+                  {generated.forced ? 'Model predictions' : generated.stop ? 'Stop token' : 'Next token'}
+                </small>
                 <small>Probability</small>
               </div>
               {generated.next.map(([id, piece, p], i) => (

@@ -24,6 +24,7 @@ def test_mcp_contract(starter, workspace):
                 "register_model",
                 "structure",
                 "weight_window",
+                "weight_diff",
                 "trace",
                 "chat",
                 "unload_chat",
@@ -64,6 +65,19 @@ def test_mcp_contract(starter, workspace):
                 )
                 assert observation["steps"][0]["streams"][0]["rms"] > 0
                 assert observation["layer"] == 3
+                repeat = await call(
+                    "trace",
+                    model_id=starter.id,
+                    prompt="Name a color.",
+                    control=observation["reference_path"],
+                    layer=3,
+                )
+                assert all(x["agreed"] for x in repeat["steps"])
+                assert (
+                    await call(
+                        "weight_diff", a={"model_id": starter.id}, b={"model_id": starter.id}, layer=3
+                    )
+                )["max_abs"] == 0
                 args = {
                     "model_id": starter.id,
                     "messages": [{"role": "user", "content": "Name a color."}],

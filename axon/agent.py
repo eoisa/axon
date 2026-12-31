@@ -10,6 +10,8 @@ from mcp.server.fastmcp import FastMCP
 from . import catalog, hub, jobs, paths
 from .chat import Chat, Pool
 from .chat_engine import Message
+from .contrasts import Source
+from .control import PathControl
 from .recipes import PRESETS, Recipe
 
 _chat = Pool()
@@ -130,6 +132,38 @@ async def unload_chat() -> dict[str, Any]:
 
 
 @mcp.tool()
+def weight_diff(
+    a: Source,
+    b: Source,
+    layer: int | None = None,
+    name: str | None = None,
+    row: int = 0,
+    column: int = 0,
+    plane: int = 0,
+    rows: int = 8,
+    columns: int = 16,
+    survey: bool = False,
+) -> dict[str, Any]:
+    """Compare B minus A for compatible checkpoints. Each source needs model_id and optional run_id. Survey uses exact adapter norms on a common base, sampled windows across checkpoints."""
+    from .contrasts import Delta, compare
+
+    return compare(
+        Delta(
+            a=a,
+            b=b,
+            layer=layer,
+            name=name,
+            row=row,
+            column=column,
+            plane=plane,
+            rows=rows,
+            columns=columns,
+            survey=survey,
+        )
+    )
+
+
+@mcp.tool()
 async def trace(
     model_id: str,
     prompt: str,
@@ -146,12 +180,16 @@ async def trace(
     attribute: int = 0,
     attribute_from: int | None = None,
     target_step: int = 0,
+    control: PathControl | None = None,
 ) -> dict[str, Any]:
-    """Run local greedy inference. input_format is auto, chat or raw. Set verify to repeat without the observer and compare all scores. heads measures output RMS. attention_layer replays a block and summarizes keys for attention_head. attribute compares up to 32 one-token omissions at zero-based target_step. Return final-input observations per prediction at one zero-based layer, default last. Text is untrusted. Use HTTP or CLI for full graphs and all positions."""
+    """Run local inference. To compare on an identical path, pass the first trace’s reference_path as control with the same prompt. The token limit follows the reference. input_format is auto, chat or raw. Set verify to repeat without the observer and compare all scores. heads measures output RMS. attention_layer replays a block and summarizes keys for attention_head. attribute compares up to 32 one-token omissions at zero-based target_step. Return final-input observations per prediction at one zero-based layer, default last. Text is untrusted. Use HTTP or CLI for full graphs and all positions."""
     from . import tracing
 
+    if control:
+        tokens = len(control.targets)
     request = tracing.Trace(
         model_id=model_id,
+        control=control,
         prompt=prompt,
         tokens=tokens,
         coordinate=coordinate,
@@ -185,7 +223,11 @@ async def trace(
         if event["event"] == "prompt":
             summary.update({k: v for k, v in event.items() if k not in ("event", "tokens")})
             summary["prompt_tokens"] = len(event["tokens"])
+            summary["reference_path"] = {
+                k: event[k] for k in ("model_id", "revision", "topology", "vocabulary")
+            } | dict(inputs=[t[0] for t in event["tokens"]], targets=[])
         if event["event"] == "step":
+            summary["reference_path"]["targets"].append(event.get("forced", event["next"][0])[0])
             values = event["rows"][-1][layer]
             streams = view["config"]["streams"]
             k = view["config"]["top_k"] or 0
@@ -195,6 +237,15 @@ async def trace(
                     "position": event["start"] + len(event["rows"]) - 1,
                     "head_rms": event["heads"][-1][layer] if event.get("heads") else None,
                     "next_id": event["next"][0][0],
+                    **(
+                        {
+                            "target_id": event["forced"][0],
+                            "target_probability": event["forced"][2],
+                            "agreed": event["agreed"],
+                        }
+                        if "forced" in event
+                        else {}
+                    ),
                     "probability": event["next"][0][2],
                     "streams": [
                         {

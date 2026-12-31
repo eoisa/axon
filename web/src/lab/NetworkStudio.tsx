@@ -1,5 +1,6 @@
 import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
+  Columns2,
   ArrowDown,
   ChartNoAxesCombined,
   AudioLines,
@@ -16,6 +17,7 @@ import { Explorer, type ExplorerProps } from '../Explorer'
 import { api, errorText, type Model, type Job } from '../data'
 import { Loading } from '../common'
 import { ActiveNetwork, shareControls } from './agent'
+import { PairedStudy } from './PairedStudy'
 import { Signals } from './Signals'
 import { Activity } from './Activity'
 import { useChat } from './useChat'
@@ -39,7 +41,7 @@ type Props = ExplorerProps & {
   recording?: Recording
 }
 type Mode = 'stylized' | 'architecture' | 'live' | 'chat'
-type Detail = 'activity' | 'execution' | 'tensors' | 'signals'
+type Detail = 'activity' | 'execution' | 'tensors' | 'signals' | 'compare'
 function historyReplace(mode: Mode) {
   if (location.hash.startsWith('#/studio') || !location.hash)
     window.history.replaceState(null, '', '#/studio' + (mode === 'stylized' ? '' : '/' + mode))
@@ -121,7 +123,9 @@ function Workspace({
   const chat = useChat(view, talking, currentRun)
   const c = useCapture(view, comparisonState, recording, currentRun)
   const delta = useMemo(() => differences(c.trace, c.reference, stream), [c.trace, c.reference, stream])
-  const metric = talking ? 'rms' : preferredMetric === 'delta' && !delta ? 'rms' : preferredMetric
+  const pairing = mode === 'live' && detail === 'compare' && !!c.reference
+  const comparing = pairing && c.trace !== c.reference
+  const metric = talking || pairing ? 'rms' : preferredMetric === 'delta' && !delta ? 'rms' : preferredMetric
   const more = useRef<HTMLDivElement>(null)
   const exploring = mode !== 'stylized'
   const live = mode === 'live'
@@ -203,6 +207,15 @@ function Workspace({
   const actual = useMemo(() => (db && isGraph ? executionGeometry(db) : undefined), [db, isGraph])
   const isolated = solo && exploring && !isGraph ? layer : undefined
   const scene = useMemo(() => (view ? geometry(view, isolated) : undefined), [view, isolated])
+  const firstView = c.referenceView
+  const firstScene = useMemo(
+    () => (pairing && firstView ? geometry(firstView, isolated) : undefined),
+    [pairing, firstView, isolated],
+  )
+  useEffect(() => {
+    if (c.reference) show('compare')
+    else show((current) => (current === 'compare' ? 'activity' : current))
+  }, [c.reference])
   const trail = history.graph === graph?.digest ? history.path : []
   const node = trail.at(-1) ?? db?.first(layer) ?? 0
   function go(id: number, back = false) {
@@ -242,7 +255,34 @@ function Workspace({
     showPanel('execution')
   }
   const pos = live ? c.current : undefined
-  const measured = talking ? chat.sample : pos
+  const measured = talking ? chat.sample : pairing && !comparing ? undefined : pos
+  const sharedPeak = Math.max(c.reference?.peak ?? 0, c.trace.peak)
+  const firstPos =
+    c.reference?.positions[comparing && pos ? c.at : Math.max(0, c.reference.positions.length - 1)]
+  const paired =
+    pairing && firstScene && firstView && c.reference?.prompt
+      ? {
+          reference: projection(firstScene, firstView, {
+            position: firstPos,
+            metric: 'rms',
+            stream,
+            max: sharedPeak,
+            select: (name) => {
+              const tensor = view?.tensors.find((t) => t.name === name)
+              if (tensor?.layer != null && tensor.layer < model.layers) inspect(tensor.layer)
+            },
+          }),
+          a: (c.referenceLabel || firstView.arch) + ' · ' + (c.reference.prompt.run_id || 'Base'),
+          b:
+            (model.source || model.name) +
+            ' · ' +
+            (comparing && pos
+              ? c.trace.prompt?.run_id || 'Base'
+              : (c.settings.run_id || 'Base') + ' · Awaiting run'),
+          describe: (i: number) =>
+            'Layer ' + i + (firstPos?.cells[i] ? ' · RMS ' + value(firstPos.cells[i]![4 * stream]) : ''),
+        }
+      : undefined
   const reading = measured?.cells[layer]
   const project =
     !exploring || !scene || !view
@@ -253,13 +293,15 @@ function Workspace({
             position: measured,
             metric,
             stream,
-            max: talking
-              ? chat.turn?.peak || 1
-              : metric === 'delta'
-                ? delta!.peak
-                : metric === 'rms'
-                  ? c.trace.peak
-                  : c.trace.peakFeature,
+            max: pairing
+              ? sharedPeak
+              : talking
+                ? chat.turn?.peak || 1
+                : metric === 'delta'
+                  ? delta!.peak
+                  : metric === 'rms'
+                    ? c.trace.peak
+                    : c.trace.peakFeature,
             deltas: delta?.values[c.at],
             selected: !live || detail === 'tensors' ? selected?.name : undefined,
             select: (name) => {
@@ -267,7 +309,8 @@ function Workspace({
               if (t) {
                 if (t.layer == null || t.layer >= view.depth) isolate(false)
                 select(t)
-                if (live) show('tensors')
+                if (pairing && t.layer != null && t.layer < model.layers) inspect(t.layer)
+                else if (live) show('tensors')
               }
             },
           })
@@ -357,7 +400,21 @@ function Workspace({
             }}
           />
         )}
-        {live && pos && (
+        {pairing && (
+          <div className="lab-readout paired-data">
+            <span>Linked cameras · L{layer} · RMS</span>
+            <span>A {firstPos?.cells[layer] ? value(firstPos.cells[layer]![4 * stream], 6) : '—'}</span>
+            <span>B {reading ? value(reading[4 * stream], 6) : '—'}</span>
+            <span>
+              {comparing && pos
+                ? delta && c.at < delta.prefix
+                  ? 'Matched prefix'
+                  : 'Different inputs'
+                : 'Choose B and run'}
+            </span>
+          </div>
+        )}
+        {live && !pairing && pos && (
           <div className="lab-readout">
             <span>
               L{layer} · {mixerNames[view.layers[layer].mixer]}
@@ -410,6 +467,7 @@ function Workspace({
           tools: toolbar,
           below,
           projection: project,
+          paired,
           pinned,
           pin: inspect,
           describe:
@@ -495,6 +553,16 @@ function Workspace({
                   <ChartNoAxesCombined size={15} />
                   Signals
                 </button>
+                {!recording && (
+                  <button
+                    type="button"
+                    aria-pressed={detail === 'compare'}
+                    onClick={() => showPanel('compare', false)}
+                  >
+                    <Columns2 size={15} />
+                    Compare
+                  </button>
+                )}
                 <button
                   type="button"
                   aria-pressed={detail === 'execution'}
@@ -529,6 +597,8 @@ function Workspace({
               {...{ view, layer, inspect, selected, select, offline: !!recording }}
               runtime={live && db ? findOperation : undefined}
             />
+          ) : detail === 'compare' ? (
+            <PairedStudy {...{ c, view, layer, inspect, stream, setStream, delta }} />
           ) : !pos ? (
             <p className="lab-hint">
               {c.busy

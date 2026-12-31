@@ -15,6 +15,7 @@ import numpy as np
 from pydantic import ConfigDict, Field, field_validator
 
 from . import catalog, jobs, paths, signals
+from .control import PathControl, plain_path
 from .recipes import Schema
 from .structure import digest, structure
 
@@ -38,6 +39,7 @@ class Trace(Schema):
     graph: bool = True
     verify: bool = False
     heads: bool = False
+    control: PathControl | None = None
     attention_layer: int | None = Field(default=None, ge=0, le=2047, strict=True)
     attribute: int = Field(default=0, ge=0, le=32, strict=True)
     attribute_from: int | None = Field(default=None, ge=0, le=511, strict=True)
@@ -74,6 +76,8 @@ def validate(request):
     view = structure(model)
     if request.revision and view["revision"] != request.revision:
         raise ValueError("The checkpoint changed. Refresh its structure before tracing")
+    if request.control:
+        request.control.verify(view, request.tokens)
     counts = signals.head_counts(view)
     if request.heads and not any(counts):
         raise ValueError("This checkpoint does not identify any attention heads")
@@ -226,6 +230,8 @@ def measure(request):
         if request.heads:
             observer.heads = signals.Heads(observer, signals.head_counts(view))
         ids = observer.start(request.prompt)
+        if request.control:
+            request.control.check_inputs(ids)
         if (
             request.heads
             and sum(observer.heads.counts) * (len(ids) + request.tokens - 1) > signals.MAX_VALUES
@@ -268,7 +274,7 @@ def measure(request):
             "attribute": request.attribute,
             "mode": "direct",
             "input_format": input_format,
-            "sampling": "greedy",
+            "sampling": "teacher_forced" if request.control else "greedy",
             "limit": request.tokens,
             "tokens": [[i, observer.piece(i)] for i in ids],
         }
@@ -285,7 +291,12 @@ def measure(request):
             if values.shape[:2] != (len(ids) if step == 0 else 1, model.layers):
                 raise ValueError("Unexpected token or layer count in observation")
             key, graph = observer.schedule()
-            token, choices = _choices(scores, observer.piece)
+            greedy, choices = _choices(scores, observer.piece)
+            token = (
+                request.control.token(step, len(scores), observer.stopped)
+                if request.control
+                else greedy
+            )
             chosen.append(token)
             stop = observer.stopped(token)
             if not stop:
@@ -307,6 +318,11 @@ def measure(request):
                 "scores_sha256": hashlib.sha256(scores.tobytes()).hexdigest(),
                 "rows": rows,
             }
+            if request.control:
+                logp = signals.log_probability(scores, token)
+                event["forced"] = [token, observer.piece(token), float(np.exp(logp))]
+                event["forced_logp"] = logp
+                event["agreed"] = greedy == token
             if request.focus_layer is not None:
                 event["vectors"] = _vectors(observer.detail, rows, request, cfg["streams"], model.width)
             if request.heads:
@@ -386,7 +402,10 @@ def plain(request):
         def record(token, logits):
             pairs.append([token, hashlib.sha256(logits.tobytes()).hexdigest()])
 
-        _, text, _ = engine.respond(request.prompt, request.tokens, on_scores=record)
+        if request.control:
+            pairs, text = plain_path(engine, ids, request.control)
+        else:
+            _, text, _ = engine.respond(request.prompt, request.tokens, on_scores=record)
         if digest(model.signature()) != view["revision"]:
             raise ValueError("The checkpoint changed while verifying outputs")
         yield {"event": "reference", "ids": ids, "adapter": adapter, "scores": pairs, "text": text}
@@ -541,7 +560,8 @@ async def stream(request):
             yield data
     if final and request.attention_layer is not None:
         yield line({"event": "status", "stage": "attention"})
-        evidence = dict(chosen=[v[0] for v in pairs], digest=pairs[-1][1], ids=ids, adapter=adapter)
+        consumed = request.control.targets[:-1] if request.control else [v[0] for v in pairs[:-1]]
+        evidence = dict(chosen=consumed + [pairs[-1][0]], digest=pairs[-1][1], ids=ids, adapter=adapter)
         result = None
         async with aclosing(_feed(request, attention=evidence)) as rows:
             async for data in rows:

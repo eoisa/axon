@@ -29,7 +29,16 @@ export type Settings = {
   target_step?: number
 }
 
-async function read(request: Settings, view: Network, signal: AbortSignal, notify: (e: Event) => void) {
+type Control = {
+  model_id: string
+  revision: string
+  topology: string
+  vocabulary: string | null
+  inputs: number[]
+  targets: number[]
+}
+type Request = Settings & { control?: Control }
+async function read(request: Request, view: Network, signal: AbortSignal, notify: (e: Event) => void) {
   return readStream<Event>(
     '/trace',
     { ...request, model_id: view.id, revision: view.revision },
@@ -80,7 +89,7 @@ export async function readStream<T>(
   }
 }
 
-export type Pinned = { trace: Session; request: Settings; label: string }
+export type Pinned = { trace: Session; request: Settings; label: string; view: Network }
 export type Comparison = { saved?: Pinned; keep: (x?: Pinned) => void; label: string }
 
 export function useCapture(
@@ -91,7 +100,7 @@ export function useCapture(
 ) {
   const { saved, keep, label } = comparison
   const reference = saved?.trace
-  const sent = useRef<Settings | null>(null)
+  const sent = useRef<Request | null>(null)
   const [settings, setSettings] = useState<Settings>({
     prompt: '',
     input_format: 'auto',
@@ -145,7 +154,7 @@ export function useCapture(
     },
     [],
   )
-  async function start(request: Settings = settings) {
+  async function start(request: Request = settings) {
     if (!view || recording || running.current) return
     const controller = new AbortController()
     running.current = controller
@@ -184,6 +193,32 @@ export function useCapture(
       }
     }
   }
+  async function follow() {
+    if (!view || !saved?.trace.prompt || !saved.trace.end || busy || recording) return
+    const a = saved.trace.prompt
+    const inputs = a.tokens.map((t) => t[0]),
+      targets = saved.trace.steps.map((t) => (t.forced ?? t.next[0])[0])
+    if (!a.topology || inputs.includes(null) || targets.includes(null))
+      return setError('Pin an unredacted trace with complete token IDs.')
+    const control = {
+      model_id: a.model_id,
+      revision: a.revision,
+      topology: a.topology,
+      vocabulary: a.vocabulary ?? null,
+      inputs: inputs as number[],
+      targets: targets as number[],
+    }
+    const request: Settings = {
+      ...settings,
+      prompt: saved.request.prompt,
+      input_format: saved.request.input_format,
+      tokens: targets.length,
+    }
+    if ((request.target_step ?? 0) >= targets.length) request.target_step = 0
+    setSettings(request)
+    await start({ ...request, control })
+  }
+
   function clear() {
     if (busy || recording) return
     setTrace(blank())
@@ -202,9 +237,9 @@ export function useCapture(
     start,
     repeat: (extra: Partial<Settings>) => {
       if (!sent.current || busy || recording) return
-      const next = { ...sent.current, ...extra }
+      const { control, ...next } = { ...sent.current, ...extra }
       setSettings(next)
-      return start(next)
+      return start({ ...next, control })
     },
     stop: () => running.current?.abort(),
     clear,
@@ -218,11 +253,15 @@ export function useCapture(
     speed,
     setSpeed,
     reference,
+    follow,
+    referenceView: saved?.view,
     referenceLabel: saved?.label,
     pin: () => {
       if (reference) keep()
-      else if (sent.current && trace.end && trace.end.verification?.status !== 'different')
-        keep({ trace, request: sent.current, label })
+      else if (sent.current && trace.end && trace.end.verification?.status !== 'different') {
+        const { control, ...savedRequest } = sent.current
+        if (view) keep({ trace, request: savedRequest, label, view })
+      }
     },
     offline: !!recording,
   }
