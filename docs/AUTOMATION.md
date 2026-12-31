@@ -133,6 +133,10 @@ A successful process exit does not imply a recommended edit. Inspect `decision`,
 - `export ID --out new-file.zip` checks the recorded manifest, files and ZIP digest, then copies the ZIP without overwriting an existing file. An offline or changed base suppresses the local load command. You can still retrieve a valid bundle.
 - `merge ID --estimate` estimates a full checkpoint's disk cost. `merge ID --wait` explicitly requests the build. Inspect its returned `path`, `bytes` and `reply`. The original files stay in place.
 
+## Automated evaluation
+
+Use [the evaluation guide](EVALUATION.md) for the capability and compatibility suites, per-item regression checks, machine-readable reports and exit codes. The same request works from the CLI, HTTP and MCP.
+
 ## Independent comparison
 
 Use [the batch validator](VALIDATION.md) for a new JSONL question set. From the project directory, `.venv/bin/python -I scripts/validate.py run scripts/example.jsonl --run "$run" --out "validation-$run"` writes raw and masked results. Add `--plan` to validate inputs without loading a model. Repeat `--run` for several adapters or add `--reference` with a matching standalone checkpoint. The CLI reports exact losses separately from gains. Grade engagement with the offline form or structured JSON before drawing conclusions.

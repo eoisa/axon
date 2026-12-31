@@ -118,7 +118,9 @@ export type Sample = {
 export type Job = {
   id: string
   reused?: boolean
-  kind: 'experiment' | 'download' | 'comparison' | 'merge'
+  kind: 'experiment' | 'download' | 'comparison' | 'merge' | 'evaluation'
+  gate?: 'passed' | 'regression' | 'incomplete'
+  suite?: 'capability' | 'compatibility'
   path?: string
   bytes?: number
   name: string

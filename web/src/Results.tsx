@@ -35,6 +35,7 @@ import {
   type Sample,
 } from './data'
 import { Loading, Status, Tabs, CopyBox, Modal } from './common'
+import { EvaluationReport } from './Evaluate'
 import { ModelSelect } from './Explorer'
 import { NetworkStudio } from './lab/NetworkStudio'
 
@@ -836,6 +837,17 @@ export function Results({
         <h1>{d.name}</h1>
         <div className="row">
           <span className="mono muted small">{d.id}</span>
+          {d.kind === 'evaluation' && (
+            <a className="secondary" href={'#/evaluate/' + d.id}>
+              <Copy size={15} />
+              Use settings
+            </a>
+          )}
+          {ready && isExperiment && (
+            <a className="secondary" href={'#/evaluate/' + d.id}>
+              Evaluate adapter
+            </a>
+          )}
           {recipe && (
             <button className="secondary" onClick={() => reuse(recipe)}>
               <Copy size={15} />
@@ -853,7 +865,16 @@ export function Results({
           . The same holdout was reused.
         </p>
       )}
-      {isExperiment ? (
+      {d.kind === 'evaluation' ? (
+        <>
+          {!ready && (
+            <section className="panel single">
+              <Progress job={d} refresh={reload} error={error} />
+            </section>
+          )}
+          <EvaluationReport job={d} />
+        </>
+      ) : isExperiment ? (
         <>
           <div className="workspace detail">
             <NetworkStudio

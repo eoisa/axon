@@ -1,8 +1,20 @@
 import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { ArrowRight, Box, ChevronDown, CircleHelp, History, Plus, Terminal, Workflow, X } from 'lucide-react'
+import {
+  ClipboardCheck,
+  ArrowRight,
+  Box,
+  ChevronDown,
+  CircleHelp,
+  History,
+  Plus,
+  Terminal,
+  Workflow,
+  X,
+} from 'lucide-react'
 import { About, AgentTools, Import, Models, RunList } from './Library'
 import { Configure } from './Configure'
+import { Evaluate } from './Evaluate'
 import { Results } from './Results'
 import { ModelSelect } from './Explorer'
 import { ActiveNetwork, type AgentView } from './lab/agent'
@@ -151,6 +163,7 @@ function App() {
               [
                 ['studio', 'Studio', Workflow],
                 ['models', 'Models', Box],
+                ['evaluate', 'Evaluate', ClipboardCheck],
                 ['runs', 'Runs', History],
               ] as const
             ).map(([key, title, Icon]) => (
@@ -194,6 +207,8 @@ function App() {
           )
         ) : page === 'models' ? (
           <Models models={models} choose={choose} add={add} />
+        ) : page === 'evaluate' ? (
+          <Evaluate key={id || 'new'} initial={model} models={models} runs={runs} reuse={id} />
         ) : page === 'runs' ? (
           id ? (
             <Results

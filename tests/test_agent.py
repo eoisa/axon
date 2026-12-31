@@ -25,6 +25,9 @@ def test_mcp_contract(starter, workspace):
                 "structure",
                 "weight_window",
                 "weight_diff",
+                "evaluate",
+                "evaluation_plan",
+                "evaluation_report",
                 "trace",
                 "chat",
                 "unload_chat",
@@ -56,6 +59,9 @@ def test_mcp_contract(starter, workspace):
             model = (await call("models"))[0]
             assert model["id"] == starter.id
             assert (await call("register_model", path=str(starter.file)))["id"] == starter.id
+            spec = {"sources": [{"model_id": starter.id}]}
+            plan = await call("evaluation_plan", request=spec)
+            assert plan["total"] == len(plan["cases"]) == 8
             view = await call("structure", model_id=starter.id, layer=0)
             tensor = view["tensors"][0]["name"]
             assert (await call("weight_window", model_id=starter.id, tensor=tensor))["values"]
@@ -75,7 +81,10 @@ def test_mcp_contract(starter, workspace):
                 assert all(x["agreed"] for x in repeat["steps"])
                 assert (
                     await call(
-                        "weight_diff", a={"model_id": starter.id}, b={"model_id": starter.id}, layer=3
+                        "weight_diff",
+                        a={"model_id": starter.id},
+                        b={"model_id": starter.id},
+                        layer=3,
                     )
                 )["max_abs"] == 0
                 args = {
@@ -109,5 +118,17 @@ def test_mcp_contract(starter, workspace):
             assert exported["manifest"]["sha256"]["adapter.gguf"] == done["artifact"]["sha256"]
             assert (await call("standalone", run_id=run))["bytes"] > starter.size
             assert len(await call("runs")) == 1
+            q = {
+                "sources": [{"model_id": starter.id}, {"model_id": starter.id, "run_id": run}],
+                "cases": [
+                    {"family": "Math", "prompt": "Return only the sum of 4 and 5.", "expected": "9"}
+                ],
+            }
+            evaluation = await call("evaluate", request=q)
+            jid = evaluation["id"]
+            assert (await asyncio.to_thread(jobs.wait, jid, 90))["status"] == "completed"
+            report = await call("evaluation_report", run_id=jid, source=1)
+            assert report["results"][1]["items"][0]["expected"] == "9"
+            assert "items" not in report["results"][0]
 
     asyncio.run(verify())

@@ -35,12 +35,14 @@ export function RunList({ runs, compact = false }: { runs: Job[]; compact?: bool
     [filter, setFilter] = useState('All runs')
   const filtered = runs
     .filter((r) => !compact || r.kind === 'experiment')
+    .filter((r) => filter !== 'Evaluations' || r.kind === 'evaluation')
     .filter((r) =>
       [r.model?.name, r.name, r.id, r.status].join(' ').toLowerCase().includes(query.toLowerCase()),
     )
     .filter(
       (r) =>
         filter === 'All runs' ||
+        filter === 'Evaluations' ||
         (filter === 'Active'
           ? active(r)
           : filter === 'Completed'
@@ -66,7 +68,7 @@ export function RunList({ runs, compact = false }: { runs: Job[]; compact?: bool
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
           >
-            {['All runs', 'Active', 'Completed', 'Stopped'].map((f) => (
+            {['All runs', 'Active', 'Completed', 'Stopped', 'Evaluations'].map((f) => (
               <option key={f}>{f}</option>
             ))}
           </select>
@@ -89,7 +91,9 @@ export function RunList({ runs, compact = false }: { runs: Job[]; compact?: bool
                   {r.kind === 'download' ? <Download size={18} /> : <ModelIcon arch={r.model?.arch} />}
                   <span>{r.model?.name || r.name}</span>
                 </div>
-                <span>{r.kind === 'download' ? 'Model import' : r.name}</span>
+                <span>
+                  {r.kind === 'download' ? 'Model import' : r.gate ? r.name + ' · ' + r.gate : r.name}
+                </span>
                 <Status job={r} />
                 <span className="mono">{elapsed(r)}</span>
                 <span className="muted">{date(r.started || r.created)}</span>

@@ -10,7 +10,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import catalog, chat, contrasts, hub, jobs, paths, tracing
+from . import catalog, chat, contrasts, evaluation, hub, jobs, paths, tracing
 from .recipes import BALANCED, PRESETS, Recipe, Schema, Text
 from .structure import structure, window
 
@@ -128,7 +128,7 @@ def create_app():
     @app.get("/api/v1/info")
     def info():
         return {
-            "version": "0.7.0",
+            "version": "0.8.0",
             "system": catalog.system_info(),
             "presets": PRESETS,
             "balanced": BALANCED,
@@ -223,6 +223,21 @@ def create_app():
     @app.post("/api/v1/downloads", status_code=202)
     def download(data: Pull):
         return hub.start_download(data.repo, data.key, data.revision)
+
+    @app.post("/api/v1/evaluations/plan")
+    def evaluation_plan(request: evaluation.Evaluation):
+        """Preview the exact case set and work before starting inference."""
+        return evaluation.plan(request)
+
+    @app.post("/api/v1/evaluations", status_code=202)
+    def evaluate(request: evaluation.Evaluation, idempotency_key: str | None = Header(default=None)):
+        """Run local performance and compatibility checks in the job queue."""
+        return evaluation.start(request, idempotency_key)
+
+    @app.get("/api/v1/evaluations/{run_id}")
+    def evaluation_report(run_id: str):
+        """Read a partial or final evaluation report. Check the job status for completion."""
+        return evaluation.report(run_id)
 
     @app.post("/api/v1/plan")
     def plan(recipe: Recipe):

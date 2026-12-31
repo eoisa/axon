@@ -8,6 +8,11 @@ from . import jobs
 
 def execute(job):
     kind = job.data["kind"]
+    if kind == "evaluation":
+        from .evaluation import execute as evaluate
+
+        evaluate(job)
+        return
     if kind == "merge":
         from .merge import execute as materialize
 

@@ -148,7 +148,53 @@ def parser():
                 action="store_true",
                 help="Omit token IDs, text, full residuals and score hashes from the saved copy",
             )
-    waiting = []
+    p = sub.add_parser("evaluate", help="Run reproducible capability or compatibility checks")
+    inputs = p.add_mutually_exclusive_group(required=True)
+    inputs.add_argument(
+        "--source",
+        action="append",
+        metavar="MODEL[:RUN]",
+        help="Repeat for checkpoint or adapter IDs. The first is the baseline",
+    )
+    inputs.add_argument(
+        "--all", action="store_true", help="Include every registered checkpoint, up to 32"
+    )
+    inputs.add_argument("--file", type=Path, help="Complete evaluation request as JSON")
+    p.add_argument("--suite", choices=["capability", "compatibility"])
+    p.add_argument(
+        "--cases",
+        type=Path,
+        help="Optional JSON array of custom capability questions and expected answers",
+    )
+    p.add_argument("--rounds", type=int, help="Number of eight-task rounds, from 1 to 16")
+    p.add_argument("--seed", type=int)
+    p.add_argument("--tokens", type=int)
+    p.add_argument("--device", choices=["auto", "cpu"])
+    p.add_argument(
+        "--max-losses",
+        type=int,
+        help="Allowed drops from correct to incorrect against the first source",
+    )
+    p.add_argument("--min-pass", type=float, help="Minimum required fraction correct, from zero to one")
+    p.add_argument(
+        "--keep-outputs",
+        action="store_true",
+        default=None,
+        help="Save generated answers in this local report",
+    )
+    p.add_argument("--key", help="Optional idempotency key")
+    p.add_argument("--plan", action="store_true", help="Preview exact questions without inference")
+    p.add_argument(
+        "--check",
+        action="store_true",
+        help="Wait, then exit 3 for regression or 4 for incomplete coverage",
+    )
+    waiting = [p]
+    p = sub.add_parser("evaluation-report", help="Read a saved or in-progress evaluation report")
+    p.add_argument("id")
+    p.add_argument(
+        "--check", action="store_true", help="Enforce the report gate and require a completed job"
+    )
     for name in ("plan", "run"):
         p = sub.add_parser(
             name, help="Validate an experiment" if name == "plan" else "Queue an experiment"
@@ -394,6 +440,48 @@ def dispatch(args):
         return catalog.register(args.path).public()
     if cmd == "runs":
         return jobs.history()
+    if cmd == "evaluation-report":
+        from .evaluation import report
+
+        return report(args.id)
+    if cmd == "evaluate":
+        from .evaluation import Evaluation, plan, start
+
+        if args.plan and (args.wait or args.check):
+            raise ValueError("Use --plan alone to preview, or --wait or --check to run")
+
+        def read_file(file):
+            if file.stat().st_size > 2 * 1024**2:
+                raise ValueError("Evaluation files must be smaller than 2 MiB")
+            return json.loads(file.read_text())
+
+        extra = {
+            name: getattr(args, name)
+            for name in (
+                "suite",
+                "seed",
+                "rounds",
+                "tokens",
+                "device",
+                "max_losses",
+                "min_pass",
+                "keep_outputs",
+            )
+            if getattr(args, name) is not None
+        }
+        if args.file:
+            if extra or args.cases:
+                raise ValueError("Use a complete --file, or specify sources and options")
+            spec = Evaluation.model_validate(read_file(args.file))
+        else:
+            if args.cases:
+                extra["cases"] = read_file(args.cases)
+            sources = [{"model_id": m.id} for m in catalog.catalog()] if args.all else []
+            for item in args.source or []:
+                model, sep, run = item.partition(":")
+                sources.append({"model_id": model, "run_id": run if sep else None})
+            spec = Evaluation(sources=sources, **extra)
+        return plan(spec) if args.plan else start(spec, args.key)
     if cmd == "diff":
         from .contrasts import Delta, compare
 
@@ -515,7 +603,13 @@ def main():
     paths.prepare()
     try:
         result = dispatch(args)
-        if getattr(args, "wait", False) and not getattr(args, "estimate", False):
+        if args.command == "evaluate" and (args.wait or args.check):
+            from .evaluation import report
+
+            result = jobs.wait(result["id"], args.timeout)
+            if result["status"] == "completed":
+                result = report(result["id"])
+        elif getattr(args, "wait", False) and not getattr(args, "estimate", False):
             result = jobs.wait(result["id"], args.timeout)
         if result is not None:
             print(json.dumps(result, ensure_ascii=False, indent=2 if sys.stdout.isatty() else None))
@@ -525,6 +619,14 @@ def main():
                 "interrupted",
             }:
                 return 1
+            if getattr(args, "check", False):
+                if (
+                    jobs.read(result["id"])["status"] != "completed"
+                    or result.get("gate") == "incomplete"
+                ):
+                    return 4
+                if result.get("gate") != "passed":
+                    return 3
         return 0
     except (ValueError, OSError, KeyError, RuntimeError) as exc:
         print(json.dumps({"error": str(exc), "type": type(exc).__name__}), file=sys.stderr)
