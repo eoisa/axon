@@ -8,10 +8,20 @@ export type Camera = {
   scale: number
   pan: [number, number]
 }
-export type Plane = { center: Vec; radius: number; color: Vec; rim: Vec[]; points: Dot[] }
-export type Dot = { p: Vec; size: number; light: number }
-export type Strand = { a: Vec; b: Vec; from: number; to: number; light: number; phase?: number }
-export type Scene = { planes: Plane[]; strands: Strand[]; stars: Dot[] }
+export type Plane = { isolated?: boolean; center: Vec; radius: number; color: Vec; rim: Vec[]; points: Dot[] }
+export type Dot = { p: Vec; size: number; light: number; color?: Vec; tensor?: string; layer?: number }
+export type Strand = {
+  a: Vec
+  b: Vec
+  from: number
+  to: number
+  light: number
+  phase?: number
+  color?: Vec
+  layer?: number
+  straight?: boolean
+}
+export type Scene = { planes: Plane[]; strands: Strand[]; stars: Dot[]; bounds?: Vec[] }
 export type Settings = { first: number; last: number; active: number; live: boolean }
 export type Screen = { w: number; h: number; ratio: number }
 export const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x))
@@ -148,6 +158,13 @@ export function zoomAt(c: Camera, amount: number, x = 0, y = 0): Camera {
 }
 
 export type Frame = ReturnType<typeof frameFor>
+export type Projection = {
+  scene: Scene
+  describe: string
+  draw: (ctx: CanvasRenderingContext2D, frame: Frame, active: number) => void
+  pick?: (frame: Frame, x: number, y: number) => { layer: number; name: string } | undefined
+  select?: (tensor: string) => void
+}
 export function frameFor(camera: Camera, screen: Screen, scene: Scene) {
   const { w, h } = screen
   const { rotation: m, scale, kind, pan } = camera
@@ -160,18 +177,18 @@ export function frameFor(camera: Camera, screen: Screen, scene: Scene) {
     top = Infinity,
     right = -Infinity,
     bottom = -Infinity
-  for (const plane of scene.planes) {
-    for (let i = 0; i < plane.rim.length; i += 3) {
-      const [x, y, z] = plane.rim[i]
-      const k = 1 / (1 - (m[6] * x + m[7] * y + m[8] * z) * lens)
-      const u = (m[0] * x + m[1] * y + m[2] * z) * k
-      const v = -(m[3] * x + m[4] * y + m[5] * z) * k
-      left = Math.min(left, u)
-      right = Math.max(right, u)
-      top = Math.min(top, v)
-      bottom = Math.max(bottom, v)
-    }
+  function include([x, y, z]: Vec) {
+    const k = 1 / (1 - (m[6] * x + m[7] * y + m[8] * z) * lens)
+    const u = (m[0] * x + m[1] * y + m[2] * z) * k
+    const v = -(m[3] * x + m[4] * y + m[5] * z) * k
+    left = Math.min(left, u)
+    right = Math.max(right, u)
+    top = Math.min(top, v)
+    bottom = Math.max(bottom, v)
   }
+  for (const plane of scene.planes) for (let i = 0; i < plane.rim.length; i += 3) include(plane.rim[i])
+  // Some recorded nodes and shared-KV connectors sit outside the block rims.
+  if (scene.bounds) for (const p of scene.bounds) include(p)
   const spanX = Math.max(right - left, 0.01),
     spanY = Math.max(bottom - top, 0.01)
   const unit = scale * Math.min((0.9 * w) / spanX, (0.91 * h) / spanY)
@@ -214,6 +231,7 @@ export function pick(planes: Outlines, x: number, y: number, touch = false) {
   }
   for (let i = 0; i < planes.length; i++) {
     const { rim, center } = planes[i]
+    if (!rim.length) continue
     let d = Math.hypot(center.x - x, center.y - y) + 1.2
     for (let j = 0; j < rim.length; j++) d = Math.min(d, distance(rim[j], rim[(j + 1) % rim.length]))
     if (d < best) {

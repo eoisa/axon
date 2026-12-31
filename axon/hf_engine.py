@@ -8,11 +8,36 @@ from .basis import basis_rows, scales
 from .paths import write_json
 
 
+def _decoder_blocks(network, layers, torch):
+    # Require exactly one decoder stack of the declared length. An expert
+    # list or an encoder can have the same number of children.
+    stacks = {}
+    for path in (
+        "model.layers",
+        "transformer.h",
+        "gpt_neox.layers",
+        "model.decoder.layers",
+        "transformer.blocks",
+    ):
+        try:
+            blocks = network.get_submodule(path)
+        except AttributeError:
+            continue
+        if isinstance(blocks, torch.nn.ModuleList) and len(blocks) == layers:
+            stacks[id(blocks)] = blocks
+    if len(stacks) != 1:
+        raise ValueError("This Transformers decoder has no unambiguous supported layer stack")
+    blocks = next(iter(stacks.values()))
+    if len(set(blocks)) != layers:
+        raise ValueError("Shared decoder layers require an invocation-aware observer")
+    return blocks
+
+
 class HFEngine:
     artifact = "adapter_model.safetensors"
     capture_site = "residual stream"
 
-    def __init__(self, model, device="auto"):
+    def __init__(self, model, device="auto", *, tracing=False):
         import torch
         from transformers import AutoModelForCausalLM, AutoTokenizer
 
@@ -32,7 +57,9 @@ class HFEngine:
         self.tokenizer = AutoTokenizer.from_pretrained(
             model.file, local_files_only=True, trust_remote_code=False
         )
-        if not self.tokenizer.chat_template:
+        self.has_template = bool(self.tokenizer.chat_template)
+        self.raw_prompt = False
+        if not self.has_template and not tracing:
             raise ValueError("This checkpoint needs a tokenizer chat template")
         self.mode = "direct"
         self.modes = ("direct",)
@@ -51,7 +78,9 @@ class HFEngine:
             .requires_grad_(False)
             .to(self.device)
         )
-        self.blocks = self.network.model.layers
+        self.blocks = (
+            _decoder_blocks(self.network, self.layers, torch) if tracing else self.network.model.layers
+        )
         self.hooks = []
         self.cache = {}
         self.stop = self.network.generation_config.eos_token_id
@@ -82,15 +111,19 @@ class HFEngine:
 
     def tokens(self, prompt):
         if prompt not in self.cache:
-            text = self.tokenizer.apply_chat_template(
-                [{"role": "user", "content": prompt}],
-                tokenize=False,
-                add_generation_prompt=True,
-                enable_thinking=self.mode == "thinking",
+            text = (
+                prompt
+                if self.raw_prompt
+                else self.tokenizer.apply_chat_template(
+                    [{"role": "user", "content": prompt}],
+                    tokenize=False,
+                    add_generation_prompt=True,
+                    enable_thinking=self.mode == "thinking",
+                )
             )
-            ids = self.tokenizer(text, add_special_tokens=False, return_tensors="pt").input_ids.to(
-                self.device
-            )
+            ids = self.tokenizer(
+                text, add_special_tokens=self.raw_prompt, return_tensors="pt"
+            ).input_ids.to(self.device)
             if ids.shape[1] > 512:
                 raise ValueError("Shorten the prompt to fit the 512-token evaluation window")
             self.cache[prompt] = ids
@@ -135,7 +168,7 @@ class HFEngine:
             out = self.network(input_ids=ids, use_cache=False, logits_to_keep=len(tokens))
             return out.logits[0].float().cpu().numpy()
 
-    def respond(self, prompt, limit, check=lambda: None):
+    def respond(self, prompt, limit, check=lambda: None, *, on_scores=None):
         with self.torch.inference_mode():
             ids = self.tokens(prompt)
             past = None
@@ -149,6 +182,8 @@ class HFEngine:
                         raise ValueError("Non-finite model output")
                 ids = out.logits[:, -1:].argmax(-1)
                 token = int(ids.item())
+                if on_scores is not None:
+                    on_scores(token, first if i == 0 else out.logits[0, -1].float().cpu().numpy())
                 if token in self.stop:
                     break
                 result.append(token)

@@ -8,11 +8,15 @@ export type Model = {
   width: number
   quant: string
   ready: boolean
+  traceable?: boolean
+  trace_reason?: string
   reason: string
   source: string
   shards: number
   estimated_memory: number
 }
+export const inspectable = (m: Model) =>
+  Number.isInteger(m.layers) && m.layers >= 1 && m.layers <= 2048 && m.width > 0
 export type Sets = {
   name: string
   suppress: string[]
@@ -57,6 +61,8 @@ export type Info = {
     ram: number
     available: number
     native: boolean
+    retained?: boolean
+    observer?: boolean
     transformers: boolean
   }
   presets: Record<Preset, Sets>
@@ -216,7 +222,8 @@ export const defaults = (id = ''): Recipe => ({
   device: 'auto',
   sample_tokens: 40,
 })
-export const bounds = (n: number): Range => [Math.floor(n * 0.15), Math.min(n - 2, Math.floor(n * 0.88))]
+export const bounds = (n: number): Range =>
+  n < 3 ? [0, n - 1] : [Math.floor(n * 0.15), Math.min(n - 2, Math.floor(n * 0.88))]
 export const displayRange = (range: Range) => range.map((n) => String(n).padStart(2, '0')).join(' – ')
 export const active = (d: Job) => d.status === 'queued' || d.status === 'running'
 export const GB = (n: number) =>

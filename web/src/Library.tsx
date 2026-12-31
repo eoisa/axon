@@ -16,6 +16,7 @@ import {
   active,
   apiRoot,
   GB,
+  inspectable,
   date,
   elapsed,
   errorText,
@@ -181,8 +182,8 @@ export function Models({
               {m.format} · {m.quant}
             </span>
             <span className="mono small">{GB(m.bytes)}</span>
-            <button className="secondary" disabled={!m.ready} onClick={() => choose(m)}>
-              Open in studio
+            <button className="secondary" disabled={!inspectable(m)} onClick={() => choose(m)}>
+              {m.ready || m.traceable ? 'Open in studio' : 'Inspect weights'}
               <ArrowRight size={15} />
             </button>
           </div>
@@ -239,7 +240,7 @@ export function Import({
       if (!starter && tab === 'Local path') {
         const m = await api<Model>('/models', { path })
         refresh()
-        if (m.ready) choose(m)
+        if (inspectable(m)) choose(m)
         else navigate('/models')
       } else if (!starter && !picked && !direct) {
         const found = await api<HubResult[]>('/hub/search', { query: repo.trim() })
@@ -262,7 +263,7 @@ export function Import({
         return
       } else if (!starter && selected?.local_model) {
         refresh()
-        if (selected.local_model.ready) choose(selected.local_model)
+        if (inspectable(selected.local_model)) choose(selected.local_model)
         else navigate('/models')
       } else {
         const job = await api<Job>(
@@ -475,7 +476,10 @@ export function AgentTools({ info, recipe, close }: { info: Info; recipe: Recipe
         <Tabs current={tab} onChange={setTab} items={['CLI', 'MCP', 'HTTP API'] as const} />
         {tab === 'CLI' ? (
           <>
-            <p>Use the current studio settings from a terminal. Every command returns JSON.</p>
+            <p>
+              Use the current studio settings from a terminal. Use --stream with trace for one JSON event per
+              line.
+            </p>
             <CopyBox
               text={
                 recipe.model_id
@@ -485,6 +489,21 @@ export function AgentTools({ info, recipe, close }: { info: Info; recipe: Recipe
             />
             <small>Replace run with plan to validate without running inference.</small>
             <CopyBox text={cli + ' runs'} />
+            {recipe.model_id && (
+              <>
+                <h3>Network inspection</h3>
+                <CopyBox text={cli + ' structure --model ' + recipe.model_id + ' --layer 0'} />
+                <CopyBox
+                  text={
+                    "printf '%s' 'Name a planet.' | " +
+                    cli +
+                    ' trace --model ' +
+                    recipe.model_id +
+                    ' --tokens 16 --save replay.html'
+                  }
+                />
+              </>
+            )}
           </>
         ) : tab === 'MCP' ? (
           <>
@@ -492,7 +511,8 @@ export function AgentTools({ info, recipe, close }: { info: Info; recipe: Recipe
             <CopyBox text={map} />
             <p className="muted">
               An agent can list models, validate recipes, start jobs, compare responses and verify exports.
-              The server runs only when launched by your client.
+              Use structure to inspect blocks, weight_window for values and trace for a live run with a layer
+              summary. The server runs only when launched by your client.
             </p>
           </>
         ) : (
@@ -501,6 +521,20 @@ export function AgentTools({ info, recipe, close }: { info: Info; recipe: Recipe
               Use the loopback API while this studio is running. Write requests require the X-Axon header.
             </p>
             <CopyBox text={recipe.model_id ? curl : 'curl -fsS ' + location.origin + apiRoot + '/models'} />
+            {recipe.model_id && (
+              <>
+                <h3>Stream a trace</h3>
+                <CopyBox
+                  text={
+                    'curl -fsSN ' +
+                    location.origin +
+                    apiRoot +
+                    "/trace -H 'Content-Type: application/json' -H 'X-Axon: 1' -d " +
+                    quote(JSON.stringify({ model_id: recipe.model_id, prompt: 'Name a planet.', tokens: 16 }))
+                  }
+                />
+              </>
+            )}
             <a className="link" href="/openapi.json" target="_blank" rel="noreferrer">
               Open API schema
               <ArrowUpRight size={15} />
@@ -523,6 +557,10 @@ export function About({ info, close }: { info: Info; close: () => void }) {
             ['Physical memory', Math.round(s.ram / 2 ** 30) + ' GB'],
             ['Available at launch', GB(s.available)],
             ['GGUF engine', s.native ? 'llama.cpp b13810' : 'Not installed'],
+            [
+              'Live GGUF',
+              s.retained ? 'Retained + synchronous' : s.observer ? 'Synchronous' : 'Not installed',
+            ],
             ['Transformers', s.transformers ? 'Installed' : 'Not installed'],
             ['Axon', info.version],
           ].map(([k, v]) => (
@@ -539,9 +577,10 @@ export function About({ info, close }: { info: Info; close: () => void }) {
         </p>
         <p className="muted">
           Each ring represents one transformer block. Choose <strong>Layers</strong> to separate every ring
-          and inspect a block by number. The final block is reserved for output. Width is the size of the
-          hidden representation. Nodes and links are illustrative. The signal chart uses measurements from
-          each run.
+          and inspect a block by number. The final block participates in decoding and is reserved from
+          editing. Stylized shows the schematic. Architecture reads tensors from the checkpoint. Live records
+          block outputs and predictions from a prompt, with runtime operations in Execution. Space and color
+          are display choices.
         </p>
         <p className="muted">
           Drag to orbit, Shift-drag to pan and scroll or pinch to zoom. Click the percentage to fit the view.

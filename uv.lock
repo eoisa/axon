@@ -62,9 +62,10 @@ wheels = [
 
 [[package]]
 name = "axon-studio"
-version = "0.3.0"
+version = "0.4.0"
 source = { editable = "." }
 dependencies = [
+    { name = "anyio" },
     { name = "fastapi" },
     { name = "gguf" },
     { name = "httpx" },
@@ -95,6 +96,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "accelerate", marker = "extra == 'transformers'", specifier = ">=1.4,<2" },
+    { name = "anyio", specifier = ">=4,<5" },
     { name = "fastapi", specifier = ">=0.120,<1" },
     { name = "gguf", specifier = ">=0.19,<1" },
     { name = "httpx", specifier = ">=0.28,<1" },

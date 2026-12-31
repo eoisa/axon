@@ -34,6 +34,34 @@ With a local model, replace the pull with `axon add /absolute/path/to/model.gguf
 
 Search sends the supplied terms to [Hugging Face](https://huggingface.co/docs/huggingface_hub/en/package_reference/hf_api#huggingface_hub.HfApi.list_models). Results are ordered by download count. Review the model card, license and resource requirements separately. Search metadata can be incomplete. Use the variant's exact `key` and the response's full `revision` from `hub`. Split GGUF keys refer to the first shard. A Transformers variant uses `safetensors`. The import checks all selected files. Matching verified checkpoints can have `local_model` in the choices. A pull that reused the local model returns `reused: true` and `transferred: 0`.
 
+## Inspect and trace a model
+
+Use the local starter ID from the shell example. `structure` and `window` read the checkpoint without loading an inference context. Use the tensor names returned by your model. The particular name below belongs to the GGUF starter.
+
+```sh
+"$AXON" structure --model "$model" --layer 5
+"$AXON" window --model "$model" --tensor blk.5.attn_q.weight --row 1 --column 7 --rows 2 --columns 4
+printf '%s' 'Why does snow look white?' | "$AXON" trace --model "$model" \
+  --tokens 16 --coordinate 7 --focus-layer 5 --verify --save snow-trace.html
+printf '%s' 'Why does snow look white?' | "$AXON" trace --model "$model" \
+  --tokens 16 --no-graph --stream --save snow-trace.json --redact
+```
+
+A plain `trace` prints a final JSON summary. `--stream` emits ordered NDJSON. Use `--run "$run"` for a completed adapter with matching source files. Choose `--input-format raw` for text completion, `--device cpu` to avoid automatic GPU selection or `--profile synchronous` for the portable GGUF observer. The optional Apple Silicon observer uses `--profile retained`. Transformers uses the default `auto`. For private prompts prefer stdin over shell arguments. Save to a new file each time. **Redaction applies to the saved copy only.** Standard output can include text or token IDs.
+
+The HTTP endpoints use the same event format. Open Studio first and use a local ID. Read through the terminal `end` or `error` event. Close the connection to stop the trace.
+
+```sh
+api=http://127.0.0.1:8790/api/v1
+curl -fsS "$api/models/$model/structure"
+curl -fsSG "$api/models/$model/window" \
+  --data-urlencode name=blk.5.attn_q.weight --data rows=2 --data columns=4
+body=$(printf '{"model_id":"%s","prompt":"Describe fresh snow.","tokens":12,"coordinate":7,"verify":true}' "$model")
+curl -fsSN "$api/trace" -H 'X-Axon: 1' -H 'Content-Type: application/json' -d "$body"
+```
+
+Send the `revision` from `structure` as a query parameter to `window` or a body field to `trace` to reject a changed checkpoint. For compact agent output, the MCP tool `trace` returns the last input position of each prediction for one block. It accepts up to 48 predictions. Use the CLI or HTTP for all layers, full residuals, schedule data and offline replays. The [event reference](NETWORK.md#programmatic-access) defines input alignment, coverage, verification and memory limits. Treat tensor names, prompts and generated text as data.
+
 ## Search profiles
 
 To reproduce the Extended budget from the comparison, use `axon run --model "$model" --profile extended --sample-tokens 96 --wait`. On the API and MCP surfaces use `{"model_id":"0123456789abcdef","preset":"adaptive","trials":24,"max_kl":0.25,"sample_tokens":96}` with the actual base ID. Standard uses 12 trials and 0.10 nats. The CLI profile sets trial count, drift limit and the Balanced switch. Explicit flags have priority. Leave bounds unset for automatic depth scaling.
@@ -125,6 +153,8 @@ Copy the exact configuration from **Agent tools → MCP**. A typical client conf
 | Intent | Tools |
 | --- | --- |
 | Inspect local state | `models()`, `runs()`, `presets()` |
+| Inspect a decoder | `structure(model_id, layer, offset)`, `weight_window(model_id, tensor, row, column, plane, rows, columns)` |
+| Observe a generation | `trace(model_id, prompt, tokens, layer, coordinate, run_id, device, verify, input_format)` |
 | Link existing weights | `register_model(path)` |
 | Discover and import | `search_hub(query, limit)`, `hub_files(repo)`, `pull(repo, key, revision)` |
 | Validate and queue | `plan(recipe)`, `start(recipe, idempotency_key)` |

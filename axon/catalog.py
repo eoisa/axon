@@ -84,6 +84,7 @@ def _index(file: Path, size: int, modified: int):
         if magic != b"GGUF" or version not in (2, 3) or nt > 1_000_000 or nk > 100_000:
             raise ValueError("Expected a complete GGUF v2 or v3 model")
         meta = {}
+        vocab = None
         for _ in range(nk):
             key, kind = string(), read("I")
             if kind == 8:
@@ -93,15 +94,35 @@ def _index(file: Path, size: int, modified: int):
                 if n > 100_000_000:
                     raise ValueError("Invalid metadata array")
                 if elem == 8:
+                    beginning = pos
                     for _ in range(n):
                         length = read("Q")
                         pos += length
                         if pos > size:
                             raise ValueError("Truncated vocabulary")
+                    if key == "tokenizer.ggml.tokens" and n:
+                        # Hash length-prefixed pieces in ID order without retaining any text.
+                        vocab = hashlib.sha256(memoryview(buf)[beginning:pos]).hexdigest()
+                elif (
+                    n <= 2048
+                    and elem in (0, 1, 2, 3, 4, 5, 7, 10, 11)
+                    and key.endswith(
+                        (
+                            ".attention.sliding_window_pattern",
+                            ".attention.head_count",
+                            ".attention.head_count_kv",
+                            ".feed_forward_length",
+                        )
+                    )
+                ):
+                    # Per-layer architecture metadata. Never materialize tokenizer arrays.
+                    meta[key] = tuple(read(SCALAR[elem]) for _ in range(n))
                 else:
                     pos += n * struct.calcsize("<" + SCALAR[elem])
             else:
                 meta[key] = read(SCALAR[kind])
+        # An internal field is assigned after all file-provided metadata.
+        meta["_axon_vocab"] = vocab
         entries = {}
         for _ in range(nt):
             key, nd = string(), read("I")
@@ -160,6 +181,11 @@ class Model:
     format: str
     size: int
     reason: str = ""
+    trace_reason: str = ""
+
+    @property
+    def traceable(self):
+        return not self.trace_reason
 
     @property
     def id(self):
@@ -181,6 +207,8 @@ class Model:
             "source": self.file.name,
             "reason": self.reason,
             "ready": not self.reason,
+            "traceable": self.traceable,
+            "trace_reason": self.trace_reason,
             "estimated_memory": int(self.size * 1.12 + 1.5 * 1024**3),
         }
 
@@ -195,11 +223,20 @@ def inspect(file: Path):
         raise ValueError(f"Invalid model metadata in {file.name}") from exc
 
 
+def text_settings(config):
+    """Use a nested language configuration for structure only, never for model loading."""
+    section = config.get("text_config")
+    if isinstance(section, dict):
+        return {**config, **section}
+    return config
+
+
 def _inspect(file: Path):
     file = file.expanduser().resolve()
     if not file.exists():
         raise ValueError("Model path does not exist")
     reason = ""
+    probe = False
     if file.is_dir():
         config = file / "config.json"
         if not config.is_file():
@@ -223,7 +260,7 @@ def _inspect(file: Path):
             and not (file / "tokenizer.model").exists()
             and not (file / "vocab.json").exists()
         ):
-            raise ValueError("No tokenizer found in this model directory")
+            reason = "This directory has no tokenizer. Weight inspection is available"
         # Never copy unrelated files from a user's local checkpoint directory into exports.
         support = [file / name for name in HF_FILES | {"axon-source.json"} if (file / name).is_file()]
         files = tuple(sorted(weights + support))
@@ -232,17 +269,32 @@ def _inspect(file: Path):
         if source.is_file():
             name = json.loads(source.read_text())["repo"].split("/")[-1]
         arch = cfg["model_type"]
-        depth, width = int(cfg.get("num_hidden_layers", 0)), int(cfg.get("hidden_size", 0))
+        text = text_settings(cfg)
+        depth = int(text.get("num_hidden_layers", text.get("n_layer", text.get("n_layers", 0))))
+        width = int(text.get("hidden_size", text.get("n_embd", text.get("d_model", 0))))
         fmt = "Transformers"
         quant = (
             str(cfg.get("dtype", cfg.get("torch_dtype", "float")))
             .replace("bfloat16", "BF16")
             .replace("float16", "FP16")
         )
-        if arch not in HF_ARCH or cfg.get("quantization_config"):
-            reason = "Use a supported dense, unquantized Transformers checkpoint"
-        elif not importlib.util.find_spec("transformers") or not importlib.util.find_spec("torch"):
-            reason = "Install the Transformers extra with uv sync --extra transformers"
+        if not reason:
+            if (
+                cfg.get("quantization_config")
+                or cfg.get("text_config")
+                or cfg.get("is_encoder_decoder")
+            ):
+                reason = "This configuration supports weight inspection only"
+            elif not importlib.util.find_spec("transformers") or not importlib.util.find_spec("torch"):
+                reason = "Install the Transformers extra with uv sync --extra transformers"
+            elif arch not in HF_ARCH:
+                reason = f"Transformers architecture {arch} is not supported for editing"
+                # Let installed Transformers and the observed decoder decide if a
+                # standard causal LM can be traced. Never run custom checkpoint code.
+                probe = arch in {"gpt2", "gpt_neox", "opt", "bloom", "falcon"} or any(
+                    isinstance(name, str) and name.endswith(("ForCausalLM", "LMHeadModel"))
+                    for name in cfg.get("architectures") or []
+                )
     else:
         if file.suffix.lower() != ".gguf":
             raise ValueError("Choose a GGUF file or a Transformers model directory")
@@ -277,11 +329,13 @@ def _inspect(file: Path):
         if name.startswith("qwen2.5-"):
             name = name.replace("qwen2.5-0.5b-instruct", "Qwen2.5 0.5B Instruct")
         fmt = "GGUF"
-        quant = (
-            gguf.LlamaFileType(meta.get("general.file_type", 0))
-            .name.replace("MOSTLY_", "")
-            .replace("ALL_", "")
-        )
+        # The file-level quantization enum can be newer than the reader even
+        # when every tensor's storage type and block size is known.
+        try:
+            quant = gguf.LlamaFileType(meta.get("general.file_type", 0)).name
+            quant = quant.replace("MOSTLY_", "").replace("ALL_", "")
+        except ValueError:
+            quant = "Mixed / unknown"
         custom = re.search(r"(UD-[^-]+)", file.stem)
         if custom:
             quant = custom[1]
@@ -302,12 +356,29 @@ def _inspect(file: Path):
             reason = "This file does not contain editable feed-forward weights"
         elif not paths.BRIDGE.is_file():
             reason = "Run the native setup to enable GGUF editing"
+        # Additional causal text decoders can be probed without granting
+        # access to the editor. llama.cpp still checks model support at load.
+        if (
+            reason
+            and arch != "gemma4"
+            and paths.BRIDGE.is_file()
+            and meta.get("tokenizer.ggml.model")
+            and "token_embd.weight" in all_names
+            and meta.get(arch + ".attention.causal", True)
+            and any(t.startswith("blk.0.") for t in all_names)
+        ):
+            probe = True
     size = sum(p.stat().st_size for p in files)
-    if not reason and (depth < 3 or width < 1):
-        reason = "Invalid layer count or width"
-    if not reason and size * 1.12 + 1.5 * 1024**3 > psutil.virtual_memory().total:
-        reason = "Estimated model memory exceeds this computer's RAM"
-    return Model(file, files, str(name), arch, depth, width, quant, fmt, size, reason)
+    if not isinstance(arch, str) or not arch or type(depth) is not int or type(width) is not int:
+        raise ValueError("Invalid decoder metadata")
+    trace_reason = "" if probe else reason
+    if not 1 <= depth <= 2048 or not 1 <= width <= 1_000_000:
+        reason = trace_reason = "Invalid layer count or width"
+    elif size * 1.12 + 1.5 * 1024**3 > psutil.virtual_memory().total:
+        reason = trace_reason = "Estimated model memory exceeds this computer's RAM"
+    elif not reason and depth < 3:
+        reason = "Editing requires at least three decoder layers"
+    return Model(file, files, str(name), arch, depth, width, quant, fmt, size, reason, trace_reason)
 
 
 def catalog():
@@ -375,6 +446,8 @@ def system_info():
         "ram": mem.total,
         "available": mem.available,
         "native": paths.BRIDGE.exists(),
+        "observer": (paths.RUNTIME / "observe.so").is_file(),
+        "retained": (paths.RUNTIME / "observer-fast.so").is_file(),
         "transformers": bool(
             importlib.util.find_spec("transformers") and importlib.util.find_spec("torch")
         ),

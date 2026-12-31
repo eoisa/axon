@@ -17,9 +17,9 @@ import {
   Layers3,
   X,
 } from 'lucide-react'
-import { displayRange, GB, type Model, type Range } from './data'
+import { displayRange, GB, inspectable, type Model, type Range } from './data'
 import { IconButton, ModelIcon, Drop } from './common'
-import { cameraFor, clamp, zoomAt, type View } from './neural'
+import { cameraFor, clamp, zoomAt, type View, type Projection } from './neural'
 import { Viewport } from './Viewport'
 import './network.css'
 
@@ -45,6 +45,7 @@ export function ModelSelect({
           {m.quant}
           <b>·</b>
           {GB(m.bytes)}
+          {m.ready === false && m.reason && <span>{m.traceable ? '· Read-only' : '· Inspect only'}</span>}
         </small>
         {models?.some((other) => other.id !== m.id && other.name === m.name) && (
           <span className="source-caption" title={m.source}>
@@ -66,7 +67,7 @@ export function ModelSelect({
           {models.map((m) => (
             <button
               key={m.id}
-              disabled={!m.ready}
+              disabled={!inspectable(m)}
               title={m.reason || m.source}
               onClick={() => {
                 select(m)
@@ -93,7 +94,18 @@ export function ModelSelect({
   )
 }
 
-type Props = {
+export type ExplorerProps = {
+  extension?: {
+    mode: string
+    readOnly?: boolean
+    isolated?: boolean
+    tools: ReactNode
+    below?: ReactNode
+    projection?: Projection
+    pinned: number
+    pin: (i: number) => void
+    describe?: (i: number) => string
+  }
   model: Pick<Model, 'id' | 'name' | 'width' | 'layers'>
   initialView?: View
   comparison?: { label: string; layers: number[]; shared: number; source: string }
@@ -106,7 +118,7 @@ type Props = {
   live?: boolean
   children: ReactNode
 }
-export function Explorer(props: Props) {
+export function Explorer(props: ExplorerProps) {
   return <LayerExplorer key={props.model.id + '/' + props.model.layers} {...props} />
 }
 const views = [
@@ -116,6 +128,7 @@ const views = [
 ] as const
 
 function LayerExplorer({
+  extension,
   model,
   range,
   change,
@@ -127,13 +140,19 @@ function LayerExplorer({
   live = false,
   children,
   initialView = 'orbit',
-}: Props) {
+}: ExplorerProps) {
   const [low, high] = range,
     n = model.layers
   const [spin, setSpin] = useState(false)
-  const [pose, setPose] = useState(() => cameraFor(initialView, n))
+  const [wide, setWide] = useState(() => cameraFor(initialView, n))
+  const [close, setClose] = useState(() => cameraFor('axial', 1))
+  const pose = extension?.isolated ? close : wide,
+    setPose = extension?.isolated ? setClose : setWide
   const [hover, setHover] = useState(-1),
-    [pinned, setPinned] = useState(-1)
+    [localPin, setLocalPin] = useState(-1)
+  const pinned = extension?.pinned ?? localPin,
+    setPinned = extension?.pin ?? setLocalPin
+  const measured = !!extension?.projection
   const focus = hover >= 0 ? hover : pinned
   const [expanded, setExpanded] = useState(false)
   const [paused, setPaused] = useState(() => matchMedia('(prefers-reduced-motion: reduce)').matches)
@@ -167,7 +186,9 @@ function LayerExplorer({
       if (e.key === 'Escape' && !panel.querySelector('[aria-expanded="true"]')) setExpanded(false)
       if (e.key === 'Tab') {
         const all = Array.from(
-          panel.querySelectorAll<HTMLElement>('button:not(:disabled),[tabindex="0"]'),
+          panel.querySelectorAll<HTMLElement>(
+            'button:not(:disabled),[tabindex="0"],input:not(:disabled),select:not(:disabled),textarea:not(:disabled),a[href]',
+          ),
         ).filter((el) => el.offsetWidth > 0 && el.tabIndex >= 0)
         if (!all.length) return
         const first = all[0],
@@ -210,18 +231,20 @@ function LayerExplorer({
   }
   const reset = () => {
     choose(pose.kind)
-    setPinned(-1)
+    if (!extension?.isolated) setPinned(-1)
   }
   const steps = Math.max(1, Math.min(6, Math.floor(n / 3)))
   const maxSignal = signal ? Math.max(0.000001, ...signal) : 1
   const status = (i: number) =>
-    i === n - 1
-      ? 'Reserved'
-      : i < low || i > high
-        ? 'Outside range'
-        : edited && !edited.includes(i)
-          ? 'Skipped'
-          : 'Selected'
+    extension?.readOnly
+      ? 'Read-only'
+      : i === n - 1
+        ? 'Reserved'
+        : i < low || i > high
+          ? 'Outside range'
+          : edited && !edited.includes(i)
+            ? 'Skipped'
+            : 'Selected'
   const strength = (i: number) => {
     if (!gains || status(i) !== 'Selected') return ''
     // Taper can differ between writer stages and orthogonal directions.
@@ -242,10 +265,15 @@ function LayerExplorer({
     status(i) +
     (signal?.[i] != null && i !== n - 1 ? ' · Signal ' + signal[i].toFixed(3) : '') +
     (strength(i) ? ' · Strength ' + strength(i) : '') +
-    (comparison ? ' · ' + comparison.label + (comparison.layers.includes(i) ? ' edited' : ' unchanged') : '')
+    (comparison
+      ? ' · ' + comparison.label + (comparison.layers.includes(i) ? ' edited' : ' unchanged')
+      : '') +
+    (extension?.describe?.(i) ?? '')
   return (
     <div
       ref={container}
+      data-mode={extension?.mode}
+      data-isolated={extension?.isolated || undefined}
       className={'panel explorer' + (expanded ? ' expanded' : '')}
       role={expanded ? 'dialog' : undefined}
       aria-modal={expanded || undefined}
@@ -254,12 +282,14 @@ function LayerExplorer({
       <div className="exp-top">
         {children}
         <div className="row view-tools">
-          <IconButton
-            title={paused ? 'Play signal animation' : 'Pause signal animation'}
-            onClick={() => setPaused(!paused)}
-          >
-            {paused ? <Play size={16} /> : <Pause size={16} />}
-          </IconButton>
+          {!measured && (
+            <IconButton
+              title={paused ? 'Play signal animation' : 'Pause signal animation'}
+              onClick={() => setPaused(!paused)}
+            >
+              {paused ? <Play size={16} /> : <Pause size={16} />}
+            </IconButton>
+          )}
           <IconButton title="Reset view" onClick={reset}>
             <RotateCcw size={16} />
           </IconButton>
@@ -271,6 +301,7 @@ function LayerExplorer({
           </IconButton>
         </div>
       </div>
+      {extension?.tools}
       <div className="network">
         <div className="net-tools">
           <div className="camera-tabs" role="group" aria-label="3D camera">
@@ -332,6 +363,7 @@ function LayerExplorer({
           count={n}
           first={low}
           last={high}
+          projection={extension?.projection}
           signal={comparison ? undefined : signal}
           live={live}
           active={focus}
@@ -340,7 +372,7 @@ function LayerExplorer({
           setPose={setPose}
           spin={spin}
           stop={() => setSpin(false)}
-          pause={paused}
+          pause={measured || paused}
           inspect={inspect}
           hover={setHover}
           description={description}
@@ -381,15 +413,19 @@ function LayerExplorer({
             </div>
           )}
           <span className="orbit-stats" title="Transformer blocks and hidden size per block">
-            {n} layers <b>·</b> width {model.width.toLocaleString('en')}
+            {extension?.isolated ? 'L' + (pinned < 0 ? low : pinned) + ' of ' + n : n + ' layers'} <b>·</b>{' '}
+            width {model.width.toLocaleString('en')}
           </span>
         </div>
       </div>
+      {extension?.below}
       <div className="range-panel">
         <div className="row between">
           <span className="row range-label">
             <Layers3 size={16} />
-            {comparison?.source ?? (signal ? 'Layer signal' : 'Layer range')}
+            {extension?.readOnly
+              ? 'Decoder blocks'
+              : (comparison?.source ?? (signal ? 'Layer signal' : 'Layer range'))}
             <span className="range-number">{displayRange(range)}</span>
           </span>
           <span className="muted small">
@@ -397,7 +433,11 @@ function LayerExplorer({
           </span>
         </div>
         <div
-          title="Each mark represents one layer. The final block is reserved."
+          title={
+            extension?.readOnly
+              ? 'Each mark represents one decoder block.'
+              : 'Each mark represents one layer. The final block is reserved.'
+          }
           style={{ gap: 'min(3px, ' + 31 / n + '%)' }}
           ref={track}
           className={'range-track' + (change ? ' editable' : '')}
@@ -506,7 +546,7 @@ function LayerExplorer({
                 </>
               ) : (
                 <>
-                  Inspect a layer <span>Last block reserved</span>
+                  Inspect a layer <span>{extension?.readOnly ? 'Read-only' : 'Last block reserved'}</span>
                 </>
               )}
             </div>

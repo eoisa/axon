@@ -3,6 +3,7 @@
 import hashlib
 import importlib.metadata
 import json
+import os
 import platform
 import shlex
 import tempfile
@@ -157,6 +158,8 @@ def versions():
     if paths.BRIDGE.exists():
         result["llama.cpp"] = "b13810"
         result["bridge_sha256"] = sha(paths.BRIDGE)
+        if os.getenv("AXON_THREADS"):
+            result["gguf_threads"] = os.environ["AXON_THREADS"]
     return result
 
 

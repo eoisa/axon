@@ -129,24 +129,27 @@ function batches(scene: Scene) {
     buffer.push(...p, i, ...c, alpha, radius, phase, ...q)
   }
   for (const s of scene.strands) {
-    const color = scene.planes[s.from].color
+    const color = s.color ?? scene.planes[s.from].color
     let prev = s.a
-    for (let k = 1; k <= 10; k++) {
-      const current = k === 10 ? s.b : along(s.a, s.b, k / 10)
-      store(fibers, prev, s.from, color, s.light)
-      store(fibers, current, s.from, color, s.light)
+    const pieces = s.straight ? 1 : 10
+    for (let k = 1; k <= pieces; k++) {
+      const current = k === pieces ? s.b : along(s.a, s.b, k / pieces)
+      store(fibers, prev, s.layer ?? s.from, color, s.light)
+      store(fibers, current, s.layer ?? s.from, color, s.light)
       prev = current
     }
     if (s.phase !== undefined) store(particles, s.a, s.from, color, 1, 1, s.phase, s.b)
   }
   for (let i = 0; i < scene.planes.length; i++) {
     const { center, radius, color, rim, points } = scene.planes[i]
+    if (!rim.length) continue
     for (let j = 0; j < rim.length; j++) {
       store(rims, rim[j], i, color, 1)
       store(rims, rim[(j + 1) % rim.length], i, color, 1)
     }
     store(lights, center, i, color, Math.min(0.064, 1.55 / scene.planes.length), radius)
-    for (const node of points) store(nodes, node.p, i, color, node.light, node.size)
+    for (const node of points)
+      store(nodes, node.p, node.layer ?? i, node.color ?? color, node.light, node.size)
   }
   for (const dot of scene.stars)
     store(sky, dot.p, -3, dot.p[0] < 0 ? [0.61, 0.62, 1] : [1, 0.74, 0.5], dot.light, dot.size)
@@ -267,9 +270,8 @@ function weight(f: Frame) {
 // The fallback projects the very same 3D geometry. Orbit, camera presets,
 // zoom, layer picking and keyboard controls also work with WebGL disabled.
 export function software(ctx: CanvasRenderingContext2D, scene: Scene): Renderer {
-  const colors = scene.planes.map(
-    ({ color }) => 'rgb(' + color.map((v) => Math.round(255 * v)).join(',') + ')',
-  )
+  const css = (color: Vec) => 'rgb(' + color.map((v) => Math.round(255 * v)).join(',') + ')'
+  const colors = scene.planes.map(({ color }) => css(color))
   const cache = document.createElement('canvas')
   const brush = cache.getContext('2d')!
   let prevFrame: Frame | undefined, prevSettings: Settings | undefined
@@ -299,16 +301,20 @@ export function software(ctx: CanvasRenderingContext2D, scene: Scene): Renderer 
     for (const link of scene.strands) {
       const p = project(link.a)
       brush.globalAlpha = clamp(
-        link.light * power(link.from) * (0.86 + p.depth * 0.36) * (f.kind === 'orbit' ? 1 : 0.6),
+        link.light *
+          power(link.layer ?? link.from) *
+          (0.86 + p.depth * 0.36) *
+          (f.kind === 'orbit' ? 1 : 0.6),
         0,
         1,
       )
       brush.lineWidth = stroke * 0.85
-      brush.strokeStyle = colors[link.from]
+      brush.strokeStyle = link.color ? css(link.color) : colors[link.from]
       brush.beginPath()
       brush.moveTo(p.x, p.y)
-      for (let j = 1; j <= 7; j++) {
-        const end = project(along(link.a, link.b, j / 7))
+      const segments = link.straight ? 1 : 7
+      for (let j = 1; j <= segments; j++) {
+        const end = project(along(link.a, link.b, j / segments))
         brush.lineTo(end.x, end.y)
       }
       brush.stroke()
@@ -317,6 +323,7 @@ export function software(ctx: CanvasRenderingContext2D, scene: Scene): Renderer 
       const plane = scene.planes[i],
         color = colors[i],
         active = s.active === i
+      if (!plane.rim.length) continue
       const center = project(plane.center)
       spot(
         brush,
@@ -338,11 +345,12 @@ export function software(ctx: CanvasRenderingContext2D, scene: Scene): Renderer 
       brush.stroke()
       for (const node of plane.points) {
         const p = project(node.p)
-        const r = node.size * stroke * p.k * (active ? 1.5 : 1)
-        const light = clamp(node.light * power(i) * (0.9 + p.depth * 0.38), 0, 1)
-        if (r > 1.17 || active) spot(brush, p.x, p.y, r * 4.9, color, 0.27 * light)
+        const r = node.size * stroke * p.k * (active && node.layer !== -2 ? 1.5 : 1)
+        const light = clamp(node.light * power(node.layer ?? i) * (0.9 + p.depth * 0.38), 0, 1)
+        const nodeColor = node.color ? css(node.color) : color
+        if (r > 1.17 || (active && !node.color)) spot(brush, p.x, p.y, r * 4.9, nodeColor, 0.27 * light)
         brush.globalAlpha = light
-        brush.fillStyle = r > 1.4 || active ? '#fff0dd' : color
+        brush.fillStyle = r > 1.4 || (active && !node.color) ? '#fff0dd' : nodeColor
         brush.beginPath()
         brush.arc(p.x, p.y, r, 0, 2 * Math.PI)
         brush.fill()

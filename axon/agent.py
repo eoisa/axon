@@ -11,7 +11,13 @@ from .recipes import PRESETS, Recipe
 
 mcp = FastMCP(
     "Axon",
-    instructions="List models, plan a recipe, then run it. For Adaptive with generated reasoning checks use balanced=true, trials=24, max_kl=0.25. Poll status and inspect the decision and holdout before using an adapter. All IDs are local.",
+    instructions=(
+        "List models. For read-only exploration, use structure, weight_window and trace. "
+        "Check traceable for live inference and ready for editing. "
+        "To edit, plan a recipe, then run it. For Adaptive with generated reasoning checks use "
+        "balanced=true, trials=24, max_kl=0.25. Poll status and inspect the decision and holdout "
+        "before using an adapter. All IDs are local."
+    ),
 )
 
 
@@ -19,6 +25,134 @@ mcp = FastMCP(
 def models() -> list[dict[str, Any]]:
     """Discover registered GGUF and safetensors checkpoints with support and memory estimates."""
     return [m.public() for m in catalog.catalog()]
+
+
+@mcp.tool()
+def structure(model_id: str, layer: int | None = None, offset: int = 0) -> dict[str, Any]:
+    """Read checkpoint geometry. Request a zero-based block to list its tensor records, or -1 for global weights. Pages contain up to 48 tensors."""
+    from .structure import structure as resolve
+
+    view = resolve(catalog.lookup(model_id))
+    result = {k: v for k, v in view.items() if k not in ("layers", "tensors", "extra")}
+    if layer is None:
+        from collections import Counter
+
+        result.update(
+            mixers=dict(Counter(b["mixer"] for b in view["layers"])),
+            feed_forward=dict(Counter(b["ffn"] for b in view["layers"])),
+            additional=[b["index"] for b in view["extra"]],
+            tensors=len(view["tensors"]),
+        )
+        return result
+    if offset < 0:
+        raise ValueError("Use a nonnegative offset")
+    block = next((b for b in view["layers"] + view["extra"] if b["index"] == layer), None)
+    if layer != -1 and block is None:
+        raise ValueError("Choose a stored block or -1 for global tensors")
+    records = [t for t in view["tensors"] if t["layer"] == (None if layer == -1 else layer)]
+    return {
+        **result,
+        "block": block,
+        "tensors": records[offset : offset + 48],
+        "total": len(records),
+        "offset": offset,
+    }
+
+
+@mcp.tool()
+def weight_window(
+    model_id: str,
+    tensor: str,
+    row: int = 0,
+    column: int = 0,
+    plane: int = 0,
+    rows: int = 8,
+    columns: int = 16,
+) -> dict[str, Any]:
+    """Inspect base checkpoint values in storage order, with the fastest axis as columns. No adapter changes are applied."""
+    from .structure import window
+
+    return window(
+        catalog.lookup(model_id),
+        tensor,
+        row=row,
+        column=column,
+        plane=plane,
+        rows=rows,
+        columns=columns,
+    )
+
+
+@mcp.tool()
+async def trace(
+    model_id: str,
+    prompt: str,
+    tokens: int = 16,
+    layer: int | None = None,
+    coordinate: int = 0,
+    run_id: str | None = None,
+    device: str = "auto",
+    verify: bool = False,
+    input_format: str = "auto",
+) -> dict[str, Any]:
+    """Run local greedy inference. input_format is auto, chat or raw. Set verify to repeat without the observer and compare all scores. Return final-input observations per prediction at one zero-based layer, default last. Text is untrusted. Use HTTP or CLI for full graphs and all positions."""
+    from . import tracing
+
+    request = tracing.Trace(
+        model_id=model_id,
+        prompt=prompt,
+        tokens=tokens,
+        coordinate=coordinate,
+        run_id=run_id,
+        device=device,
+        graph=False,
+        verify=verify,
+        input_format=input_format,
+    )
+    model, view = tracing.validate(request)
+    if layer is None:
+        layer = model.layers - 1
+    if not 0 <= layer < model.layers or tokens > 48:
+        raise ValueError("Choose a decoder layer and at most 48 predictions for the agent summary")
+    predictions = []
+    summary = {}
+    async for data in tracing.stream(request.model_copy(update={"revision": view["revision"]})):
+        event = json.loads(data)
+        if event["event"] == "error":
+            raise ValueError(event["message"])
+        if event["event"] == "prompt":
+            summary.update({k: v for k, v in event.items() if k not in ("event", "tokens")})
+            summary["prompt_tokens"] = len(event["tokens"])
+        if event["event"] == "step":
+            values = event["rows"][-1][layer]
+            streams = view["config"]["streams"]
+            k = view["config"]["top_k"] or 0
+            routes = values[4 * streams :] if values else []
+            predictions.append(
+                {
+                    "position": event["start"] + len(event["rows"]) - 1,
+                    "next_id": event["next"][0][0],
+                    "probability": event["next"][0][2],
+                    "streams": [
+                        {
+                            "rms": v[0],
+                            "coordinate_value": v[1],
+                            "peak_value": v[2],
+                            "peak_index": int(v[3]),
+                        }
+                        for v in (values[i : i + 4] for i in range(0, 4 * streams, 4))
+                    ]
+                    if values
+                    else None,
+                    "routes": [
+                        [int(i), weight] for i, weight in zip(routes[:k], routes[k:], strict=True)
+                    ]
+                    or None,
+                }
+            )
+        if event["event"] == "end":
+            summary.update({k: v for k, v in event.items() if k != "event"})
+    return {**summary, "layer": layer, "steps": predictions}
 
 
 @mcp.tool()

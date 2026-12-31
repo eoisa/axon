@@ -95,3 +95,46 @@ def test_adaptive_hf_generation_and_teacher_forcing(hf_source):
         pipeline.verified_run(jobs.directory(d["id"]))["sha256"]["adapter_model.safetensors"]
         == result["artifact"]["sha256"]
     )
+
+
+def test_module_observer_matches_uninstrumented_generation(hf_source):
+    import asyncio
+    import base64
+    import json
+
+    pytest.importorskip("transformers")
+    from axon import jobs, tracing
+
+    model = catalog.register(hf_source)
+    req = tracing.Trace(
+        model_id=model.id,
+        prompt="Where do clouds form?",
+        coordinate=3,
+        focus_layer=8,
+        tokens=4,
+        device="cpu",
+        verify=True,
+    )
+
+    async def run():
+        return [json.loads(row) async for row in tracing.stream(req)]
+
+    events = asyncio.run(run())
+    end = events[-1]
+    assert end["event"] == "end", end
+    assert end["verification"]["status"] == "match"
+    assert end["verification"]["compared"] == end["predictions"]
+    assert end["measured"] == model.layers * end["positions"]
+    for step in (e for e in events if e["event"] == "step"):
+        for b64, row in zip(step["vectors"], step["rows"], strict=True):
+            vector = np.frombuffer(base64.b64decode(b64), dtype="<f4")
+            assert vector.shape == (model.width,) and vector[3] == row[8][1]
+            assert np.abs(vector).argmax() == row[8][3]
+    graphs = [e for e in events if e["event"] == "graph"]
+    assert graphs and all(g["kind"] == "modules" for g in graphs)
+    for graph in graphs:
+        nodes = graph["nodes"]
+        assert any(n[0].endswith("layers.0") for n in nodes)
+        assert any(i >= 0 for n in nodes for i in n[4])
+        assert all(-1 <= i < j for j, n in enumerate(nodes) for i in n[4])
+    assert not jobs.history()

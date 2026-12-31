@@ -89,7 +89,10 @@ def main():
         tar.extractall(OUT, filter="data")
     subprocess.run(["sh", "native/build.sh"], cwd=ROOT, check=True)
     _ = ctypes.CDLL(str(OUT / "bridge.so")).ax_open
-    print(f"Native GGUF engine ready ({TAG}, {target})")
+    observer = ctypes.CDLL(str(OUT / "observe.so"))
+    for symbol in ("ax_open", "ax_watch", "ax_focus", "ax_read", "ax_graph_begin", "ax_graph_end"):
+        getattr(observer, symbol)
+    print(f"Native GGUF engine and synchronous observer ready ({TAG}, {target})")
 
 
 if __name__ == "__main__":

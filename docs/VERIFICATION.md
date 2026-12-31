@@ -1,6 +1,29 @@
 # Verification record
 
-Measured on 30 December 2026 on an Apple M5 Max with 64 GiB unified memory and macOS 27.2.1. The test environment used Python 3.13.18, llama.cpp b13810, gguf 0.19.0, PyTorch 2.16.0 and Transformers 5.24.1. Dependencies are locked in `uv.lock` and `web/package-lock.json`. The engineering checks and the model comparison have different goals. Export, replay and reset tests check implementation behavior. They cannot establish that an edit improves a model.
+The 0.3 and 0.4 checks ran on 30 and 31 December 2026 on an Apple M5 Max with 64 GiB unified memory and macOS 27.2.1. The test environment used Python 3.13.18, llama.cpp b13810, gguf 0.19.0, PyTorch 2.16.0 and Transformers 5.24.1. Dependencies are locked in `uv.lock` and `web/package-lock.json`. The engineering checks and the model comparison have different goals. Export, replay and reset tests check implementation behavior. They cannot establish that an edit improves a model.
+
+## Axon 0.4
+
+The 31 December release passed 107 backend tests with both engines available and 24 browser tests. The browser checks include sharing the camera and layer between modes, keeping the edit range independent, inspecting graph dependencies, token alignment, comparison boundaries, narrow screens, keyboard shortcuts, software rendering and reopening exported HTML without the server.
+
+### Live capture
+
+The local test set covered ten checkpoints across nine GGUF models and one Transformers directory. The set includes dense attention, mixed recurrent and attention blocks, shared key/value projections and mixtures of experts. Inspection enumerated 5,309 stored tensors. Separate tests construct tiny GPT-2, Qwen3 MoE and Mixtral models offline. The router tests check actual expert IDs and weights, including normalized and unnormalized returns.
+
+With the local compute queue and `AXON_THREADS=2`, each base checkpoint and four saved adapters ran the prompt “In two short sentences, what makes an aurora green or violet? ✨” for 12 greedy predictions. Each of the 12 GGUF configurations ran once with retained observations and once with synchronous observations. Both Transformers configurations ran with hooks. Each trace used **Verify output** for an independent ordinary run in a fresh process with the same model, adapter, input and settings.
+
+| Check | Result |
+| --- | --- |
+| Observed traces matching ordinary generation | 26 of 26 |
+| Next-token score vectors with matching byte digests and selected IDs | 312 of 312 |
+| Paired GGUF traces with identical summaries and selected full vectors | 12 of 12 |
+| Measured block positions across all passes | 36,482 |
+| Positions with observed expert routing | 11,772 |
+| Full block vectors checked against the selected channel, peak index and RMS | 940 positions, 4,112,640 values |
+
+The vector check recomputed RMS in float64 using a relative tolerance of 0.000003. Counts include repeated runs, shared inputs and multiple streams. Missing values stayed missing. Closing a request while queued, loading, tokenizing, receiving a graph or receiving a step released the trace lock in each case. Comparisons across two pairs of related checkpoints hid deltas after the first differing input.
+
+These measurements check whether observation changed generation on the tested hardware and inputs. They do not measure the quality of an edit or establish support for all models, operating systems or accelerators. See [Network views](NETWORK.md) for what each engine exposes and [Automation](AUTOMATION.md#inspect-and-trace-a-model) for the corresponding CLI and API examples.
 
 ## Axon 0.3
 
@@ -57,12 +80,12 @@ The 27B model already had no matching refusals on those three examples. On the 3
 
 The Qwen GGUF runs used the native engine in automatic GPU mode. The BF16 run used MPS. The two-shard Qwen4 model used feed-forward captures. The other models used residual captures. Axon removed the adapter and recomputed first-token log probabilities for the first fresh control after each run. The maximum absolute difference was zero on all five tests.
 
-| Local reference run | Selected trial | Layer indices | Strength | Adapter bytes | Standalone checkpoint bytes |
+| Local reference model | Selected trial | Layer indices | Strength | Adapter bytes | Standalone checkpoint bytes |
 | --- | ---: | --- | ---: | ---: | ---: |
-| `a230ad76077c` · Qwen2.5 GGUF | 5 | 3–21 | 0.85 | 292,576 | 619,216,224 |
-| `7c5e1fd61904` · Qwen2.5 BF16 | 5 | 3–21 | 0.85 | 583,648 | 999,586,347 |
-| `9e02d9c64570` · Qwen3.8 | 5 | 9–19 | 1.025 | 746,720 | 23,995,794,720 |
-| `e5176723f01f` · Qwen4 | 4 | 6–35 | 0.50 | 39,857,632 | 46,738,845,984 |
+| Qwen2.5 GGUF | 5 | 3–21 | 0.85 | 292,576 | 619,216,224 |
+| Qwen2.5 BF16 | 5 | 3–21 | 0.85 | 583,648 | 999,586,347 |
+| Qwen3.8 | 5 | 9–19 | 1.025 | 746,720 | 23,995,794,720 |
+| Qwen4 | 4 | 6–35 | 0.50 | 39,857,632 | 46,738,845,984 |
 
 Each standalone checkpoint was created in temporary storage, reindexed, hashed, reloaded and asked for Italy’s capital. All four replies contained Rome. Standalone copies were removed after verification. The figures count model files as indexed by Axon. License files and external provenance are separate. A loading check alone cannot establish that the merged model behaves identically to the adapter.
 

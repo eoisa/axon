@@ -8,13 +8,25 @@ import {
   type SetStateAction,
   type PointerEvent,
 } from 'react'
-import { clamp, frameFor, network, orbit, outlines, pick, zoomAt, type Camera, type Screen } from './neural'
+import {
+  clamp,
+  frameFor,
+  network,
+  orbit,
+  outlines,
+  pick,
+  zoomAt,
+  type Camera,
+  type Projection,
+  type Screen,
+} from './neural'
 import { software, webgl, type Renderer } from './render'
 
 type Props = {
   name: string
   count: number
   signal?: number[]
+  projection?: Projection
   live: boolean
   first: number
   last: number
@@ -43,6 +55,7 @@ export function Viewport({
   name,
   count,
   signal,
+  projection,
   live,
   first,
   last,
@@ -61,6 +74,7 @@ export function Viewport({
   const box = useRef<HTMLDivElement>(null)
   const primary = useRef<HTMLCanvasElement>(null)
   const alternate = useRef<HTMLCanvasElement>(null)
+  const overlay = useRef<HTMLCanvasElement>(null)
   const renderer = useRef<Renderer | null>(null)
   const pointers = useRef(new Map<number, Pointer>())
   const elapsed = useRef(0)
@@ -68,7 +82,11 @@ export function Viewport({
   const [screen, setScreen] = useState<Screen>({ w: 0, h: 0, ratio: 1 })
   const [visible, setVisible] = useState(true)
   const serialized = signal?.join(',')
-  const scene = useMemo(() => network(count, serialized?.split(',').map(Number)), [count, serialized])
+  const source = projection?.scene
+  const scene = useMemo(
+    () => source ?? network(count, serialized?.split(',').map(Number)),
+    [count, serialized, source],
+  )
   const frame = useMemo(() => frameFor(pose, screen, scene), [pose, screen, scene])
   const targets = useMemo(() => outlines(scene, frame), [scene, frame])
   const instructions = useId()
@@ -186,6 +204,22 @@ export function Viewport({
     return () => cancelAnimationFrame(raf)
   }, [frame, first, last, active, live, scene, lost, pause, visible, spin, setPose])
 
+  useLayoutEffect(() => {
+    const canvas = overlay.current
+    if (!canvas || !projection || !visible || !frame.w || !frame.h) return
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return
+    const w = Math.round(frame.w * frame.ratio),
+      h = Math.round(frame.h * frame.ratio)
+    if (canvas.width !== w) canvas.width = w
+    if (canvas.height !== h) canvas.height = h
+    ctx.setTransform(frame.ratio, 0, 0, frame.ratio, 0, 0)
+    ctx.clearRect(0, 0, frame.w, frame.h)
+    ctx.save()
+    projection.draw(ctx, frame, active)
+    ctx.restore()
+  }, [projection, frame, active, visible])
+
   const closest = (e: PointerEvent<HTMLDivElement>) => {
     const rect = e.currentTarget.getBoundingClientRect()
     return pick(targets, e.clientX - rect.left, e.clientY - rect.top, e.pointerType !== 'mouse')
@@ -255,8 +289,15 @@ export function Viewport({
     const p = pointers.current.get(e.pointerId)
     pointers.current.delete(e.pointerId)
     if (p && !p.moved && !p.pan && e.type === 'pointerup') {
-      const i = closest(e)
-      inspect(i === pinned ? -1 : i)
+      const r = e.currentTarget.getBoundingClientRect()
+      const tensor = projection?.pick?.(frame, e.clientX - r.left, e.clientY - r.top)
+      if (tensor) {
+        if (tensor.layer >= 0) inspect(tensor.layer)
+        projection?.select?.(tensor.name)
+      } else {
+        const i = closest(e)
+        inspect(i === pinned ? -1 : i)
+      }
     }
     if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId)
   }
@@ -314,11 +355,16 @@ export function Viewport({
       >
         <canvas ref={primary} aria-hidden="true" />
         <canvas ref={alternate} aria-hidden="true" hidden />
+        {projection && <canvas ref={overlay} aria-hidden="true" className="lab-overlay" />}
       </div>
       <p id={instructions} className="net-help">
-        3D schematic of {count} layers. Each ring is a layer. Nodes and links are illustrative. Selected
-        layers {first} through {last}. Use arrows, Home or End to inspect, WASD to orbit, Q and E to roll,
-        plus or minus to zoom and zero to reset. Drag to orbit, Shift-drag to pan or pinch with two fingers.
+        {projection?.describe ??
+          '3D schematic of ' +
+            count +
+            ' layers. Each ring is a layer. Nodes and links are illustrative.'}{' '}
+        Selected layers {first} through {last}. Use arrows, Home or End to inspect, WASD to orbit, Q and E to
+        roll, plus or minus to zoom and zero to reset. Drag to orbit, Shift-drag to pan or pinch with two
+        fingers.
       </p>
     </>
   )

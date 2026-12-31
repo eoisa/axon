@@ -5,6 +5,10 @@ export default defineConfig({
   build: { outDir: '../axon/static', emptyOutDir: true },
   server: {
     host: '127.0.0.1',
-    proxy: { '/api': 'http://127.0.0.1:8790', '/layers.html': 'http://127.0.0.1:8790' },
+    proxy: {
+      '/api': 'http://127.0.0.1:8790',
+      '/layers.html': 'http://127.0.0.1:8790',
+      '/trace.html': 'http://127.0.0.1:8790',
+    },
   },
 })

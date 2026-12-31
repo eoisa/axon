@@ -1,4 +1,4 @@
-"""Axon CLI. Every computational subcommand returns a single JSON document."""
+"""Axon CLI. Commands return JSON, with optional NDJSON for live inference."""
 
 import argparse
 import json
@@ -28,6 +28,56 @@ def parser():
     register = sub.add_parser("add", help="Register a GGUF file or local Transformers path")
     register.add_argument("path", type=Path)
     sub.add_parser("runs", help="Summarize job history")
+    for action, help_text in (
+        ("structure", "Index the stored tensors and decoder blocks without inference"),
+        ("window", "Read a small rectangle of actual checkpoint weights"),
+        ("trace", "Observe a local model and optionally stream or save the recording"),
+    ):
+        p = sub.add_parser(action, help=help_text)
+        p.add_argument("--model", required=True, help="Local model ID or checkpoint path")
+        if action == "window":
+            p.add_argument("--tensor", required=True)
+            for name, default in (
+                ("row", 0),
+                ("column", 0),
+                ("plane", 0),
+                ("rows", 8),
+                ("columns", 16),
+            ):
+                p.add_argument("--" + name, type=int, default=default)
+        if action == "structure":
+            p.add_argument("--layer", type=int, help="Show one zero-based layer or auxiliary block")
+        if action == "trace":
+            p.add_argument("--prompt", default="-", help="Prompt text. Defaults to stdin")
+            p.add_argument("--tokens", type=int, default=48)
+            p.add_argument(
+                "--input-format",
+                choices=("auto", "chat", "raw"),
+                default="auto",
+                help="Auto uses a chat template when available. Raw passes the prompt directly to the tokenizer",
+            )
+            p.add_argument("--coordinate", type=int, default=0, help="Zero-based residual coordinate")
+            p.add_argument(
+                "--focus-layer",
+                type=int,
+                help="Record every residual coordinate of this zero-based block",
+            )
+            p.add_argument("--run", help="Apply a verified adapter from this experiment")
+            p.add_argument("--device", choices=("auto", "cpu"), default="auto")
+            p.add_argument("--profile", choices=("auto", "retained", "synchronous"), default="auto")
+            p.add_argument(
+                "--verify",
+                action="store_true",
+                help="Repeat with the ordinary engine and compare every next-token score",
+            )
+            p.add_argument("--no-graph", action="store_true", help="Skip runtime schedule capture")
+            p.add_argument("--stream", action="store_true", help="Write ordered NDJSON to stdout")
+            p.add_argument("--save", type=Path, help="New .html or .json offline recording")
+            p.add_argument(
+                "--redact",
+                action="store_true",
+                help="Omit token IDs, text, full residuals and score hashes from the saved copy",
+            )
     waiting = []
     for name in ("plan", "run"):
         p = sub.add_parser(
@@ -100,6 +150,61 @@ def parser():
     return main
 
 
+async def trace_command(args, model):
+    from . import recording, tracing
+
+    if args.save:
+        if args.save.suffix.lower() not in {".json", ".html"}:
+            raise ValueError("Save the trace as a new .html or .json file")
+        if args.save.exists():
+            raise ValueError("Choose a new recording filename")
+    elif args.redact:
+        raise ValueError("--redact applies to --save only")
+    prompt = sys.stdin.read(1501) if args.prompt == "-" else args.prompt
+    spec = tracing.Trace(
+        model_id=model.id,
+        prompt=prompt,
+        input_format=args.input_format,
+        run_id=args.run,
+        tokens=args.tokens,
+        coordinate=args.coordinate,
+        focus_layer=args.focus_layer,
+        device=args.device,
+        profile=args.profile,
+        graph=not args.no_graph,
+        verify=args.verify,
+    )
+    _, view = tracing.validate(spec)
+    events = []
+    summary = None
+    async for data in tracing.stream(spec.model_copy(update={"revision": view["revision"]})):
+        if args.stream:
+            sys.stdout.buffer.write(data)
+            sys.stdout.buffer.flush()
+        event = json.loads(data)
+        if event["event"] == "error":
+            raise ValueError(event["message"])
+        if args.save:
+            events.append(event)
+        if event["event"] == "prompt":
+            summary = {k: v for k, v in event.items() if k not in ("event", "tokens")}
+        if event["event"] == "end":
+            summary.update({k: v for k, v in event.items() if k != "event"})
+    if not summary or "reason" not in summary:
+        raise ValueError("Incomplete recording")
+    if args.save:
+        doc = recording.recording(view, events, redact=args.redact)
+        text = (
+            recording.html(doc)
+            if args.save.suffix.lower() == ".html"
+            else json.dumps(doc, ensure_ascii=False, allow_nan=False)
+        )
+        with args.save.open("x", encoding="utf-8") as f:
+            f.write(text)
+        summary["saved"] = str(args.save.resolve())
+    return None if args.stream else summary
+
+
 def dispatch(args):
     cmd = args.command
     if cmd == "studio":
@@ -136,6 +241,41 @@ def dispatch(args):
         return catalog.register(args.path).public()
     if cmd == "runs":
         return jobs.history()
+    if cmd in {"structure", "window", "trace"}:
+        import asyncio
+
+        from .structure import structure, window
+
+        file = Path(args.model).expanduser()
+        model = (
+            (catalog.register(file) if cmd == "trace" else catalog.inspect(file))
+            if file.exists()
+            else catalog.lookup(args.model)
+        )
+        if cmd == "trace":
+            return asyncio.run(trace_command(args, model))
+        if cmd == "window":
+            return window(
+                model,
+                args.tensor,
+                row=args.row,
+                column=args.column,
+                plane=args.plane,
+                rows=args.rows,
+                columns=args.columns,
+            )
+        view = structure(model)
+        if args.layer is None:
+            return view
+        layer = next((b for b in view["layers"] + view["extra"] if b["index"] == args.layer), None)
+        if layer is None:
+            raise ValueError("Layer is outside the checkpoint")
+        return {
+            "layout": view["layout"],
+            "order": view["order"],
+            "block": layer,
+            "tensors": [t for t in view["tensors"] if t["layer"] == args.layer],
+        }
     if cmd in {"run", "plan"}:
         data = {}
         if args.file:

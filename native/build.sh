@@ -10,6 +10,10 @@ case "$(uname -s)" in
 esac
 out=".runtime/bridge.$$.so"
 trap 'rm -f "$out"' EXIT
-c++ -O3 -std=c++17 $flags -I"$src/include" -I"$src/ggml/include" native/bridge.cpp \
-    -L"$lib" -lllama -lggml -lggml-base -o "$out"
-mv -f "$out" .runtime/bridge.so
+for source in runtime observe; do
+    target="$source"
+    if [ "$source" = runtime ]; then target=bridge; fi
+    c++ -O3 -std=c++17 $flags -I"$src/include" -I"$src/ggml/include" "native/$source.cpp" \
+        -L"$lib" -lllama -lggml -lggml-base -o "$out"
+    mv -f "$out" ".runtime/$target.so"
+done

@@ -1,6 +1,7 @@
 """GGUF inference and low-rank weight projections without materializing dense models."""
 
 import ctypes as c
+import os
 from collections import OrderedDict
 from pathlib import Path
 
@@ -14,8 +15,8 @@ from .catalog import Model, index
 P, INT, S, F = c.c_void_p, c.c_int, c.c_char_p, c.c_float
 
 
-def _bridge():
-    lib = c.CDLL(str(paths.BRIDGE))
+def _bridge(library=None):
+    lib = c.CDLL(str(library or paths.BRIDGE))
 
     def bind(name, result, *args):
         fun = getattr(lib, "ax_" + name)
@@ -24,6 +25,8 @@ def _bridge():
 
     bind("open", P, S, INT, INT, P)
     bind("close", None, P)
+    if hasattr(lib, "ax_threads"):
+        bind("threads", INT, P, INT)
     bind("prompt", INT, P, S, P, INT)
     bind("encode", INT, P, S, INT, P, INT, INT)
     bind("decode", INT, P, P, INT, P, INT)
@@ -135,9 +138,9 @@ def write_adapter(model, lib, directions, scope, destination, strength, cache=No
 class GGEngine:
     artifact = "adapter.gguf"
 
-    def __init__(self, model: Model, device="auto"):
+    def __init__(self, model: Model, device="auto", *, library=None):
         self.model = model
-        self.lib = _bridge()
+        self.lib = _bridge(library) if library is not None else _bridge()
         dims = np.zeros(4, dtype=np.int32)
         self.ffn = model.arch == "qwen4exp"
         self.handle = self.lib.ax_open(bytes(model.file), device != "cpu", self.ffn, dims.ctypes.data)
@@ -150,6 +153,19 @@ class GGEngine:
             self.close()
             raise ValueError(f"Native layer shape {dims[:2]} disagrees with GGUF metadata")
         self.device = "llama.cpp • " + ("CPU" if device == "cpu" else "GPU auto")
+        if setting := os.getenv("AXON_THREADS"):
+            if not (
+                setting.isascii()
+                and setting.isdigit()
+                and len(setting) <= 3
+                and 1 <= int(setting) <= 128
+            ):
+                self.close()
+                raise ValueError("Set AXON_THREADS to an integer from 1 to 128")
+            if not hasattr(self.lib, "ax_threads") or self.lib.ax_threads(self.handle, int(setting)):
+                self.close()
+                raise ValueError("Run ./setup.sh to enable explicit thread counts")
+            self.device += f" • {int(setting)} CPU threads"
         self.capture_site = "feed-forward output" if self.ffn else "residual stream"
         self.cache = {}
         self.projections = ProjectionCache()
@@ -158,6 +174,14 @@ class GGEngine:
         meta = index(model.file)[0]
         self.multistream = meta.get(f"{model.arch}.hyper_connection.count", 1) > 1
         template = meta.get("tokenizer.chat_template", "")
+        self.raw_prompt = False
+        self.has_template = bool(template) or model.arch in {
+            "qwen35",
+            "qwen35moe",
+            "qwen4exp",
+            "qwen3",
+            "qwen3moe",
+        }
         self.effort_header = "Reasoning effort is set to " in template and "<|im_start|>" in template
         self.channel_start = None
         if model.arch == "gemma4":
@@ -245,8 +269,8 @@ class GGEngine:
 
     def tokens(self, prompt):
         if prompt not in self.cache:
-            ids = self.encode(self.render(prompt), True)
-            if len(ids) > min(self.ctx - 256, 512):
+            ids = self.encode(prompt if self.raw_prompt else self.render(prompt), True)
+            if len(ids) > min(self.ctx if self.raw_prompt else self.ctx - 256, 512):
                 raise ValueError("Shorten the prompt to fit the 512-token evaluation window")
             self.cache[prompt] = ids
         return self.cache[prompt]
@@ -309,12 +333,14 @@ class GGEngine:
     def generate(self, prompt, limit, check=lambda: None):
         return self.respond(prompt, limit, check)[1]
 
-    def respond(self, prompt, limit, check=lambda: None):
+    def respond(self, prompt, limit, check=lambda: None, *, on_scores=None):
         first = logits = self.logits(prompt)
         result = []
         for i in range(limit):
             check()
             token = int(logits.argmax())
+            if on_scores is not None:
+                on_scores(token, logits)
             if token == self.channel_start or self.lib.ax_end(self.handle, token):
                 break
             result.append(token)

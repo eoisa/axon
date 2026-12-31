@@ -28,5 +28,8 @@ PY
 fi
 if [ "${AXON_SKIP_NATIVE:-0}" != "1" ]; then
     .venv/bin/python native/setup.py
+    if [ "${1:-}" = "--fast" ] || [ -f .runtime/observer-fast.so ]; then
+        .venv/bin/python native/fast.py
+    fi
 fi
 .venv/bin/axon doctor

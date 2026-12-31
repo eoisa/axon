@@ -59,6 +59,7 @@ def example_engine(monkeypatch, *, broken=False, thinking=True):
         lambda: SimpleNamespace(
             ax_open=open_model,
             ax_close=closed.append,
+            ax_threads=lambda h, n: 0 if 1 <= n <= 128 else -1,
             ax_end=lambda h, t: t == 106,
             ax_site=lambda h, s: 0,
         ),
@@ -118,3 +119,16 @@ def test_gemma_stops_at_a_generated_channel(monkeypatch):
     assert engine.generate("Test", 16) == ""
     assert engine.last_ids == ()
     engine.close()
+
+
+def test_thread_budget_validated_before_inference(monkeypatch):
+    model, closed = example_engine(monkeypatch)
+    monkeypatch.setenv("AXON_THREADS", "3")
+    engine = gg_engine.GGEngine(model)
+    assert "3 CPU threads" in engine.device
+    engine.close()
+    for setting in ("-1", "129", "1.5", "0", "nan"):
+        monkeypatch.setenv("AXON_THREADS", setting)
+        with pytest.raises(ValueError, match="AXON_THREADS"):
+            gg_engine.GGEngine(model)
+    assert closed == [42] * 6

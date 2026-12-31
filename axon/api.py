@@ -4,13 +4,14 @@ import json
 from pathlib import Path
 
 from fastapi import FastAPI, Header, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import catalog, hub, jobs, paths
+from . import catalog, hub, jobs, paths, tracing
 from .recipes import BALANCED, PRESETS, Recipe, Schema, Text
+from .structure import structure, window
 
 
 class Local(Schema):
@@ -116,7 +117,7 @@ def create_app():
     @app.get("/api/v1/info")
     def info():
         return {
-            "version": "0.3.0",
+            "version": "0.4.0",
             "system": catalog.system_info(),
             "presets": PRESETS,
             "balanced": BALANCED,
@@ -127,6 +128,47 @@ def create_app():
     @app.get("/api/v1/models")
     def models():
         return [model.public() for model in catalog.catalog()]
+
+    @app.get("/api/v1/models/{model_id}/structure")
+    def architecture(model_id: str):
+        return structure(catalog.lookup(model_id))
+
+    @app.get("/api/v1/models/{model_id}/window")
+    def weights(
+        model_id: str,
+        name: str,
+        row: int = 0,
+        column: int = 0,
+        plane: int = 0,
+        rows: int = 8,
+        columns: int = 16,
+        revision: str | None = None,
+    ):
+        return window(
+            catalog.lookup(model_id),
+            name,
+            row=row,
+            column=column,
+            plane=plane,
+            rows=rows,
+            columns=columns,
+            revision=revision,
+        )
+
+    @app.post(
+        "/api/v1/trace",
+        response_class=StreamingResponse,
+        responses={200: {"content": {"application/x-ndjson": {}}}},
+    )
+    def trace(data: tracing.Trace):
+        """Read ordered local inference events. Disconnect to stop the worker."""
+        _, view = tracing.validate(data)
+        checked = data.model_copy(update={"revision": view["revision"]})
+        return StreamingResponse(
+            tracing.stream(checked),
+            media_type="application/x-ndjson",
+            headers={"X-Accel-Buffering": "no"},
+        )
 
     @app.post("/api/v1/models")
     def register(local: Local):

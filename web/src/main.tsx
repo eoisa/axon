@@ -4,12 +4,14 @@ import { ArrowRight, Box, ChevronDown, CircleHelp, History, Plus, Terminal, Work
 import { About, AgentTools, Import, Models, RunList } from './Library'
 import { Configure } from './Configure'
 import { Results } from './Results'
-import { Explorer, ModelSelect } from './Explorer'
+import { ModelSelect } from './Explorer'
+import { NetworkStudio } from './lab/NetworkStudio'
 import {
   active,
   api,
   bounds,
   defaults,
+  inspectable,
   errorText,
   navigate,
   type Info,
@@ -33,7 +35,10 @@ function App() {
   const [error, setError] = useState(''),
     [busy, setBusy] = useState(false)
   const [loaded, setLoaded] = useState(false)
-  const model = models.find((m) => m.id === recipe.model_id) || models.find((m) => m.ready)
+  const model =
+    models.find((m) => m.id === recipe.model_id && inspectable(m)) ||
+    models.find((m) => m.ready) ||
+    models.find(inspectable)
   const cfg = { ...recipe, model_id: model?.id || '' }
   const activeJobs = runs.filter(active)
   async function refresh() {
@@ -73,7 +78,7 @@ function App() {
   function choose(m: Model) {
     localStorage.setItem('axon.model', m.id)
     setRecipe((r) => ({ ...r, model_id: m.id, layers: null, mode: 'auto' }))
-    navigate('/studio')
+    if (!['#/studio/live', '#/studio/architecture'].includes(location.hash)) navigate('/studio')
   }
   async function start() {
     if (!model?.ready || busy) return
@@ -99,6 +104,9 @@ function App() {
       if (
         page === 'studio' &&
         !modal &&
+        !e.defaultPrevented &&
+        document.querySelector('.configure')?.getClientRects().length &&
+        !(e.target instanceof Element && e.target.closest('.lab-details, .lab-side')) &&
         (e.metaKey || e.ctrlKey) &&
         e.key === 'Enter' &&
         !document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')
@@ -177,7 +185,14 @@ function App() {
           <Models models={models} choose={choose} add={add} />
         ) : page === 'runs' ? (
           id ? (
-            <Results key={id} id={id} refresh={refresh} reuse={goBack} error={setError} />
+            <Results
+              retained={info.system.retained}
+              key={id}
+              id={id}
+              refresh={refresh}
+              reuse={goBack}
+              error={setError}
+            />
           ) : (
             <>
               <div className="page-title">
@@ -206,22 +221,27 @@ function App() {
             </div>
             {model ? (
               <div className="workspace">
-                <Explorer
+                <NetworkStudio
+                  initialMode={location.hash.split('/')[2] ?? id}
+                  jobs={runs}
+                  retained={info.system.retained}
+                  side={
+                    <Configure
+                      recipe={cfg}
+                      info={info}
+                      model={model}
+                      start={start}
+                      update={(patch) => setRecipe((r) => ({ ...r, ...patch }))}
+                      reset={() => setRecipe(defaults(model.id))}
+                      busy={busy}
+                    />
+                  }
                   model={model}
                   range={recipe.layers || bounds(model.layers)}
                   change={(layers) => setRecipe((r) => ({ ...r, layers }))}
                 >
                   <ModelSelect model={model} models={models} select={choose} add={add} />
-                </Explorer>
-                <Configure
-                  recipe={cfg}
-                  info={info}
-                  model={model}
-                  start={start}
-                  update={(patch) => setRecipe((r) => ({ ...r, ...patch }))}
-                  reset={() => setRecipe(defaults(model.id))}
-                  busy={busy}
-                />
+                </NetworkStudio>
               </div>
             ) : (
               <section className="panel welcome">

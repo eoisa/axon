@@ -22,6 +22,9 @@ def test_mcp_contract(starter, workspace):
             await client.initialize()
             assert {t.name for t in (await client.list_tools()).tools} == {
                 "register_model",
+                "structure",
+                "weight_window",
+                "trace",
                 "search_hub",
                 "hub_files",
                 "pull",
@@ -50,6 +53,15 @@ def test_mcp_contract(starter, workspace):
             model = (await call("models"))[0]
             assert model["id"] == starter.id
             assert (await call("register_model", path=str(starter.file)))["id"] == starter.id
+            view = await call("structure", model_id=starter.id, layer=0)
+            tensor = view["tensors"][0]["name"]
+            assert (await call("weight_window", model_id=starter.id, tensor=tensor))["values"]
+            if (paths.RUNTIME / "observe.so").exists():
+                observation = await call(
+                    "trace", model_id=starter.id, prompt="Name a color.", tokens=2, layer=3
+                )
+                assert observation["steps"][0]["streams"][0]["rms"] > 0
+                assert observation["layer"] == 3
             spec = {"model_id": starter.id, "preset": "refusal", "trials": 2, "sample_tokens": 12}
             assert (await call("plan", recipe=spec))["calibration_pairs"] == 12
             assert await call("runs") == []

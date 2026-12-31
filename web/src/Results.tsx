@@ -35,7 +35,8 @@ import {
   type Sample,
 } from './data'
 import { Loading, Status, Tabs, CopyBox, Modal } from './common'
-import { Explorer, ModelSelect } from './Explorer'
+import { ModelSelect } from './Explorer'
+import { NetworkStudio } from './lab/NetworkStudio'
 
 type Actions = { refresh: () => void; reuse: (r: Recipe) => void; error: (msg: string) => void }
 function Progress({ job, refresh, error }: { job: Job } & Pick<Actions, 'refresh' | 'error'>) {
@@ -763,7 +764,13 @@ function Files({ job: d, error }: { job: Job; error: (msg: string) => void }) {
   )
 }
 
-export function Results({ id, refresh, reuse, error }: Actions & { id: string }) {
+export function Results({
+  id,
+  refresh,
+  reuse,
+  error,
+  retained,
+}: Actions & { id: string; retained?: boolean }) {
   const [job, setJob] = useState<Job | null>(null),
     [recipe, setRecipe] = useState<Recipe | null>(null)
   const [events, setEvents] = useState<EventLine[]>([])
@@ -849,7 +856,15 @@ export function Results({ id, refresh, reuse, error }: Actions & { id: string })
       {isExperiment ? (
         <>
           <div className="workspace detail">
-            <Explorer
+            <NetworkStudio
+              jobs={[d]}
+              retained={retained}
+              currentRun={ready ? d.id : undefined}
+              side={
+                <section className="panel result-panel">
+                  {ready ? <Score job={job} /> : <Progress job={job} refresh={reload} error={error} />}
+                </section>
+              }
               model={d.model}
               live={active(d)}
               range={d.current?.layers || d.selected?.layers || recipe?.layers || bounds(d.model.layers)}
@@ -861,10 +876,7 @@ export function Results({ id, refresh, reuse, error }: Actions & { id: string })
               edited={ready ? d.edited_layers : undefined}
             >
               <ModelSelect model={d.model} />
-            </Explorer>
-            <section className="panel result-panel">
-              {ready ? <Score job={job} /> : <Progress job={job} refresh={reload} error={error} />}
-            </section>
+            </NetworkStudio>
           </div>
           <section className="panel report">
             <Tabs items={tabs} current={current} onChange={setTab} />
